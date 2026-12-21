@@ -1,0 +1,15 @@
+{
+  "company": "Example Labs",
+  "company_source_id": "board-demo",
+  "provider": "fixture",
+  "external_job_id": "PL-001",
+  "title": "Senior Backend Engineer",
+  "description": "Fully remote. Applicants must reside in Poland. Python and PostgreSQL required.",
+  "source_url": "https://example.invalid/jobs/PL-001",
+  "apply_url": "https://example.invalid/apply/PL-001",
+  "required_skills": ["Python", "PostgreSQL"],
+  "salary": null,
+  "published_at": null,
+  "discovered_at": "2026-12-20T09:00:00Z",
+  "status": "active"
+}

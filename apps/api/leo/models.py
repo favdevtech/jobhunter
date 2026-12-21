@@ -1,0 +1,205 @@
+"""Persistence model for D01: access control, employers, openings and decisions."""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+JsonType = JSON().with_variant(JSONB(), "postgresql")
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+def _id() -> Mapped[uuid.UUID]:
+    return mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+
+
+def _created() -> Mapped[datetime]:
+    return mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[uuid.UUID] = _id()
+    email: Mapped[str] = mapped_column(String(320), unique=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class Candidate(Base):
+    __tablename__ = "candidates"
+
+    id: Mapped[uuid.UUID] = _id()
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False)
+    remote_only: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class CandidateMembership(Base):
+    """Explicit per-user access to a candidate workspace."""
+
+    __tablename__ = "candidate_memberships"
+
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    candidate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("candidates.id", ondelete="CASCADE"), primary_key=True
+    )
+    role: Mapped[str] = mapped_column(String(32), default="member", nullable=False)
+    created_at: Mapped[datetime] = _created()
+
+
+class Company(Base):
+    __tablename__ = "companies"
+
+    id: Mapped[uuid.UUID] = _id()
+    name: Mapped[str] = mapped_column(String(300), nullable=False)
+    normalized_name: Mapped[str] = mapped_column(String(300), unique=True, nullable=False)
+    domain: Mapped[str | None] = mapped_column(String(253))
+    created_at: Mapped[datetime] = _created()
+
+
+class CompanySource(Base):
+    """One recruitment board of an employer."""
+
+    __tablename__ = "company_sources"
+    __table_args__ = (UniqueConstraint("provider", "board_identifier"),)
+
+    id: Mapped[uuid.UUID] = _id()
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    provider: Mapped[str] = mapped_column(String(40), nullable=False)
+    board_identifier: Mapped[str] = mapped_column(String(200), nullable=False)
+    last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = _created()
+
+    company: Mapped[Company] = relationship()
+
+
+class Job(Base):
+    """One canonical opening. Several source listings may point to it."""
+
+    __tablename__ = "jobs"
+
+    id: Mapped[uuid.UUID] = _id()
+    company_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    title: Mapped[str] = mapped_column(String(300), nullable=False)
+    description: Mapped[str] = mapped_column(Text, nullable=False)
+    apply_url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    required_skills: Mapped[list[str]] = mapped_column(JsonType, default=list, nullable=False)
+    salary: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)
+    content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False
+    )
+
+    company: Mapped[Company] = relationship()
+    sources: Mapped[list[JobSource]] = relationship(back_populates="job")
+
+
+class JobSource(Base):
+    """A listing as seen on one source, with its original identifiers and payload."""
+
+    __tablename__ = "job_sources"
+    __table_args__ = (UniqueConstraint("company_source_id", "external_job_id"),)
+
+    id: Mapped[uuid.UUID] = _id()
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    company_source_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("company_sources.id", ondelete="CASCADE"), nullable=False
+    )
+    external_job_id: Mapped[str] = mapped_column(String(200), nullable=False)
+    source_url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    raw: Mapped[dict[str, Any]] = mapped_column(JsonType, nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+    job: Mapped[Job] = relationship(back_populates="sources")
+    company_source: Mapped[CompanySource] = relationship()
+
+
+class JobMatch(Base):
+    """An eligibility decision for one candidate, job and set of input versions.
+
+    Exactly one row per (candidate, job) is current. Older rows are the history.
+    """
+
+    __tablename__ = "job_matches"
+    __table_args__ = (
+        UniqueConstraint(
+            "candidate_id",
+            "job_id",
+            "rule_version",
+            "candidate_version",
+            "job_version",
+            name="uq_job_matches_inputs",
+        ),
+        Index(
+            "uq_job_matches_current",
+            "candidate_id",
+            "job_id",
+            unique=True,
+            postgresql_where=text("is_current"),
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = _id()
+    candidate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("candidates.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    decision: Mapped[str] = mapped_column(String(20), nullable=False)
+    reason_codes: Mapped[list[str]] = mapped_column(JsonType, nullable=False)
+    rule_ids: Mapped[list[str]] = mapped_column(JsonType, nullable=False)
+    evidence: Mapped[list[str]] = mapped_column(JsonType, nullable=False)
+    explanation: Mapped[str] = mapped_column(Text, nullable=False)
+    rule_version: Mapped[str] = mapped_column(String(20), nullable=False)
+    candidate_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    job_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    is_current: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    decided_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
