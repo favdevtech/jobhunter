@@ -1,0 +1,29 @@
+{
+  "apiVersion": "1",
+  "jobs": [
+    {
+      "id": "0b5f0000-0000-4000-8000-0000000000a1",
+      "title": "AI Engineer",
+      "location": "Remote - Europe",
+      "secondaryLocations": [{"location": "Remote - Worldwide", "address": {"addressCountry": ""}}],
+      "department": "Engineering",
+      "team": "ML",
+      "isListed": true,
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "employmentType": "FullTime",
+      "descriptionHtml": "<p>Remote worldwide. No travel required. Optional team retreat.</p>",
+      "descriptionPlain": "Remote worldwide. No travel required. Optional team retreat.",
+      "publishedAt": "2026-12-10T12:00:00.000+00:00",
+      "jobUrl": "https://jobs.ashbyhq.com/synthetic-ashby/0b5f0000-0000-4000-8000-0000000000a1",
+      "applyUrl": "https://jobs.ashbyhq.com/synthetic-ashby/0b5f0000-0000-4000-8000-0000000000a1/application",
+      "compensation": {"compensationTierSummary": "€80K – €110K"}
+    },
+    {
+      "id": "0b5f0000-0000-4000-8000-0000000000a2",
+      "title": "Hidden role",
+      "isListed": false,
+      "jobUrl": "https://jobs.ashbyhq.com/synthetic-ashby/0b5f0000-0000-4000-8000-0000000000a2"
+    }
+  ]
+}

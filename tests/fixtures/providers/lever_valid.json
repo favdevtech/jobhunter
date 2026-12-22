@@ -1,0 +1,17 @@
+[
+  {
+    "id": "6f1c2a9e-0000-4000-8000-000000000001",
+    "text": "Senior Full-Stack Engineer",
+    "categories": {"location": "Remote, Romania", "allLocations": ["Remote, Romania", "Remote, Bulgaria"], "commitment": "Full-time", "team": "Engineering"},
+    "country": "RO",
+    "workplaceType": "remote",
+    "descriptionPlain": "Remote throughout the EU except Poland.",
+    "description": "<div>Remote throughout the EU except Poland.</div>",
+    "lists": [{"text": "Requirements", "content": "<li>TypeScript</li><li>Python</li>"}],
+    "additionalPlain": "B2B or employment contract.",
+    "hostedUrl": "https://jobs.lever.co/synthetic-lever/6f1c2a9e-0000-4000-8000-000000000001",
+    "applyUrl": "https://jobs.lever.co/synthetic-lever/6f1c2a9e-0000-4000-8000-000000000001/apply",
+    "createdAt": 1765900800000,
+    "salaryRange": {"min": 6000, "max": 9000, "currency": "EUR", "interval": "per-month-salary"}
+  }
+]

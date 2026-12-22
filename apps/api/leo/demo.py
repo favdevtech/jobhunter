@@ -55,6 +55,7 @@ def seed_profiles(session: Session, profiles: dict[str, Any], demo_password: str
             session.add(user)
         elif not verify_password(demo_password, user.password_hash):
             user.password_hash = hash_password(demo_password)
+        user.is_admin = bool(item.get("is_admin", False))
         session.flush()
         wanted = {by_slug[slug].id for slug in item["candidates"]}
         existing = set(

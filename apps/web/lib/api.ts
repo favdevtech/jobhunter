@@ -1,5 +1,5 @@
 export type Candidate = { id: string; slug: string; display_name: string; country_code: string };
-export type Me = { id: string; email: string; display_name: string; candidates: Candidate[] };
+export type Me = { id: string; email: string; display_name: string; is_admin: boolean; candidates: Candidate[] };
 export type DecisionValue = "eligible" | "excluded" | "review";
 export type Decision = {
   candidate_id: string;
@@ -31,9 +31,10 @@ export class ApiError extends Error {
 }
 
 export async function api<T>(path: string, init?: RequestInit): Promise<T> {
+  const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
   const response = await fetch(`/api/v1${path}`, {
     credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
+    headers: isForm ? {} : { "Content-Type": "application/json" },
     ...init,
   });
   if (!response.ok) {
@@ -41,6 +42,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const body = await response.json();
       if (typeof body?.detail === "string") detail = body.detail;
+      else if (Array.isArray(body?.detail) && typeof body.detail[0]?.msg === "string") detail = body.detail[0].msg;
     } catch {
       // keep statusText
     }
@@ -58,3 +60,39 @@ export function safeHref(url: string): string | null {
     return null;
   }
 }
+
+export type SourceSummary = {
+  id: string;
+  provider: string;
+  board_identifier: string;
+  is_active: boolean;
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  last_error: string | null;
+};
+export type Company = {
+  id: string;
+  name: string;
+  domain: string | null;
+  careers_url: string | null;
+  headquarters: string | null;
+  hiring_countries: string[] | null;
+  b2b: boolean | null;
+  priority: string;
+  sources: SourceSummary[];
+};
+export type PreviewRow = {
+  row: number;
+  status: "valid" | "changed" | "duplicate" | "invalid";
+  reasons: string[];
+  changes: string[];
+  data: Record<string, unknown>;
+};
+export type Preview = {
+  id: string;
+  filename: string;
+  status: string;
+  summary: Record<string, number>;
+  rows: PreviewRow[];
+  expires_at: string;
+};

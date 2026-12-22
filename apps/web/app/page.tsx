@@ -2,7 +2,9 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
-import { api, ApiError, type DecisionValue, type Job, type JobPage, type Me, safeHref } from "@/lib/api";
+import { AppHeader } from "@/components/AppHeader";
+import { api, ApiError, type DecisionValue, type Job, type JobPage, safeHref } from "@/lib/api";
+import { useMe } from "@/lib/useMe";
 
 const DECISION_STYLE: Record<DecisionValue, string> = {
   eligible: "bg-emerald-100 text-emerald-900 border-emerald-300",
@@ -84,20 +86,10 @@ function JobCard({ job }: { job: Job }) {
 function Dashboard() {
   const router = useRouter();
   const params = useSearchParams();
-  const [me, setMe] = useState<Me | null>(null);
-  const [meError, setMeError] = useState<string | null>(null);
+  const { me, error: meError } = useMe();
   const [jobs, setJobs] = useState<JobsState>({ kind: "loading" });
 
   const candidateId = params.get("candidate") ?? me?.candidates[0]?.id ?? null;
-
-  useEffect(() => {
-    api<Me>("/me")
-      .then(setMe)
-      .catch((err) => {
-        if (err instanceof ApiError && err.status === 401) router.replace("/login");
-        else setMeError("Could not reach the API.");
-      });
-  }, [router]);
 
   const loadJobs = useCallback(async (id: string) => {
     setJobs({ kind: "loading" });
@@ -115,23 +107,12 @@ function Dashboard() {
     if (me && candidateId) void loadJobs(candidateId);
   }, [me, candidateId, loadJobs]);
 
-  async function logout() {
-    await api("/auth/logout", { method: "POST" }).catch(() => undefined);
-    router.replace("/login");
-  }
-
   if (meError) return <p role="alert" className="p-8 text-red-700">{meError}</p>;
   if (!me) return <p className="p-8 text-slate-500">Loading…</p>;
 
   return (
     <main className="mx-auto max-w-3xl p-6">
-      <header className="mb-6 flex flex-wrap items-center justify-between gap-4">
-        <h1 className="text-2xl font-bold">Leo Job Hunter</h1>
-        <div className="flex items-center gap-3 text-sm">
-          <span data-testid="user">{me.display_name}</span>
-          <button onClick={logout} className="rounded border border-slate-300 px-3 py-1">Sign out</button>
-        </div>
-      </header>
+      <AppHeader me={me} />
 
       {me.candidates.length === 0 ? (
         <p>You do not have access to any candidate yet.</p>

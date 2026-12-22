@@ -1,5 +1,79 @@
 # Progress
 
+Newest task first. Each section follows the handoff template in the project guide.
+
+## V1 / D02 — Import employers and connect recruitment feeds
+
+**Status:** verified (2026-12-22) on synthetic fixtures. Live provider access: **pending**
+(the build sandbox cannot reach the provider hosts).
+
+### What the user can now do
+
+- An administrator uploads an employer workbook (.xlsx) on the Employers page, sees every row
+  as valid, changed, duplicate or invalid with row numbers and reasons, then applies it in one
+  transaction. Re-uploading the same workbook creates no duplicate boards.
+- Collect a Greenhouse, Lever or Ashby board from the command line
+  (`make collect SOURCE=greenhouse/acme` or `ALL=1`). Postings are normalized, stored and
+  evaluated for every candidate.
+- Add a job manually with a pasted description. The URL is validated, never fetched.
+- Everyone signed in sees employers, their boards and each board's last success and last error.
+
+### Files changed and migrations added
+
+- Migration `0002`: `users.is_admin`; employer attributes on `companies` (careers_url,
+  headquarters, industry, size, remote_policy, hiring_countries, b2b, priority);
+  `company_sources.config`, `is_active`, `last_error`; posting fields on `jobs` (location_text,
+  workplace_type, employment_type, requisition_id); new `company_import_previews` table.
+- `leo/employers.py` workbook parsing, validation, preview and apply. `leo/api_employers.py`
+  routes: `POST /companies/import`, `GET /companies/import/{id}`,
+  `POST /companies/import/{id}/confirm`, `GET /companies`, `POST /jobs/manual`.
+- `leo/sources/`: adapter contract (`base.py`), `SafeFetcher` (`http.py`), Greenhouse, Lever and
+  Ashby adapters, HTML-to-text. `leo/netsafety.py` URL/IP checks, `leo/urls.py` canonical URLs,
+  `leo/collection.py` source run service, `leo/collect.py` CLI, `leo/manual.py`.
+- `leo/deps.py` (shared auth dependencies moved out of `api.py`).
+- Web: `app/employers/page.tsx`, `components/AppHeader.tsx`, `lib/useMe.ts`.
+- Fixtures: `tests/fixtures/providers/*.json`, `tests/fixtures/workbooks/employers_sample.xlsx`
+  (+ `build_sample.py`). Docs: `docs/sources.md`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (26 files), tsc clean. **pytest 91 passed** |
+| `make e2e` | exit 0. **Playwright 4 passed** (D01 smoke + employer import, non-admin view) |
+| `alembic upgrade head`, `downgrade 0001`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+| Provider | Fixture tests | Live |
+|---|---|---|
+| Greenhouse | valid listing, missing optional fields, invalid job skipped, empty board, 5xx, 404, timeout, 429 with Retry-After, invalid JSON, short board marked incomplete | pending |
+| Lever | same set plus EU host, pagination stopping mid-way (partial with cursor) | pending |
+| Ashby | same set plus unlisted jobs skipped, id derived from job URL | pending |
+
+Fetcher safety tests: unconfigured host, redirect to metadata address, allowed host
+resolving to a private address, same-host redirect allowed, and private, loopback,
+link-local, CGNAT and IPv4-mapped addresses rejected.
+
+### Known limitations and unresolved decisions
+
+- Live collection is untested. Run `make collect` against a board you may collect and record
+  the result in `docs/sources.md`.
+- Collection is manual (CLI). Scheduling, run history, locking and retries are D03.
+- Lever `createdAt` is not used as a publication date (not documented as one).
+- Only administrators import employers or add manual jobs; `lead@example.test` is the demo admin.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, sign in as `lead@example.test`, open Employers and upload
+`tests/fixtures/workbooks/employers_sample.xlsx`. Roll back with
+`cd apps/api && uv run alembic downgrade 0001`.
+
+### Next task and its first concrete action
+
+D03 — add `collection_runs`, a per-source lock and a Celery worker with Beat, then
+`POST /sources/{id}/runs` returning 202.
+
 ## V1 / D01 — Demonstrate one vacancy end to end
 
 **Status:** verified (2026-12-21), locally, against synthetic fixtures only.

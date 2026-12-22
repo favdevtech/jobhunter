@@ -48,6 +48,9 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(200), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_admin: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
     created_at: Mapped[datetime] = _created()
 
 
@@ -85,6 +88,17 @@ class Company(Base):
     name: Mapped[str] = mapped_column(String(300), nullable=False)
     normalized_name: Mapped[str] = mapped_column(String(300), unique=True, nullable=False)
     domain: Mapped[str | None] = mapped_column(String(253))
+    careers_url: Mapped[str | None] = mapped_column(String(2000))
+    headquarters: Mapped[str | None] = mapped_column(String(200))
+    industry: Mapped[str | None] = mapped_column(String(200))
+    size: Mapped[str | None] = mapped_column(String(50))
+    remote_policy: Mapped[str | None] = mapped_column(String(200))
+    # None means unknown; an empty list would mean "hires in no country".
+    hiring_countries: Mapped[list[str] | None] = mapped_column(JsonType)
+    b2b: Mapped[bool | None] = mapped_column(Boolean)
+    priority: Mapped[str] = mapped_column(
+        String(20), default="standard", server_default="standard", nullable=False
+    )
     created_at: Mapped[datetime] = _created()
 
 
@@ -100,6 +114,13 @@ class CompanySource(Base):
     )
     provider: Mapped[str] = mapped_column(String(40), nullable=False)
     board_identifier: Mapped[str] = mapped_column(String(200), nullable=False)
+    config: Mapped[dict[str, Any]] = mapped_column(
+        JsonType, default=dict, server_default=text("'{}'"), nullable=False
+    )
+    is_active: Mapped[bool] = mapped_column(
+        Boolean, default=True, server_default=text("true"), nullable=False
+    )
+    last_error: Mapped[str | None] = mapped_column(Text)
     last_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     last_success_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = _created()
@@ -119,6 +140,10 @@ class Job(Base):
     title: Mapped[str] = mapped_column(String(300), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False)
     apply_url: Mapped[str] = mapped_column(String(2000), nullable=False)
+    location_text: Mapped[str | None] = mapped_column(String(500))
+    workplace_type: Mapped[str | None] = mapped_column(String(20))
+    employment_type: Mapped[str | None] = mapped_column(String(40))
+    requisition_id: Mapped[str | None] = mapped_column(String(200))
     required_skills: Mapped[list[str]] = mapped_column(JsonType, default=list, nullable=False)
     salary: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -203,3 +228,21 @@ class JobMatch(Base):
     decided_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
+
+
+class CompanyImportPreview(Base):
+    """A parsed employer workbook awaiting confirmation by the user who uploaded it."""
+
+    __tablename__ = "company_import_previews"
+
+    id: Mapped[uuid.UUID] = _id()
+    created_by: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=False
+    )
+    filename: Mapped[str] = mapped_column(String(300), nullable=False)
+    status: Mapped[str] = mapped_column(String(20), default="pending", nullable=False)
+    rows: Mapped[list[dict[str, Any]]] = mapped_column(JsonType, nullable=False)
+    summary: Mapped[dict[str, int]] = mapped_column(JsonType, nullable=False)
+    created_at: Mapped[datetime] = _created()
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

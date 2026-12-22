@@ -33,9 +33,13 @@ class NormalizedPosting(BaseModel):
     provider: str = Field(default="fixture", min_length=1, max_length=40)
     external_job_id: str = Field(min_length=1, max_length=200)
     title: str = Field(min_length=1, max_length=300)
-    description: str = Field(min_length=1, max_length=100_000)
+    description: str = Field(default="", max_length=100_000)
     source_url: str = Field(max_length=2000)
     apply_url: str = Field(max_length=2000)
+    location_text: str | None = Field(default=None, max_length=500)
+    workplace_type: Literal["remote", "hybrid", "onsite"] | None = None
+    employment_type: str | None = Field(default=None, max_length=40)
+    requisition_id: str | None = Field(default=None, max_length=200)
     required_skills: list[str] = Field(default_factory=list, max_length=100)
     salary: dict[str, Any] | None = None
     published_at: datetime | None = None
@@ -81,6 +85,11 @@ def content_hash(posting: NormalizedPosting) -> str:
         "salary": posting.salary,
         "published_at": posting.published_at.isoformat() if posting.published_at else None,
     }
+    # Fields added after D01 join the hash only when set, so existing rows keep their hash.
+    for key in ("location_text", "workplace_type", "employment_type", "requisition_id"):
+        value = getattr(posting, key)
+        if value is not None:
+            material[key] = value
     return hashlib.sha256(json.dumps(material, sort_keys=True).encode()).hexdigest()
 
 
@@ -146,6 +155,10 @@ def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult
             title=posting.title,
             description=posting.description,
             apply_url=posting.apply_url,
+            location_text=posting.location_text,
+            workplace_type=posting.workplace_type,
+            employment_type=posting.employment_type,
+            requisition_id=posting.requisition_id,
             required_skills=posting.required_skills,
             salary=posting.salary,
             published_at=posting.published_at,
@@ -179,6 +192,10 @@ def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult
             job.title = posting.title
             job.description = posting.description
             job.apply_url = posting.apply_url
+            job.location_text = posting.location_text
+            job.workplace_type = posting.workplace_type
+            job.employment_type = posting.employment_type
+            job.requisition_id = posting.requisition_id
             job.required_skills = posting.required_skills
             job.salary = posting.salary
             job.published_at = posting.published_at
@@ -197,6 +214,12 @@ def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult
         decisions_written=written,
         job_id=str(job.id),
     )
+
+
+def posting_text(job: Job) -> str:
+    """The original posting text the rules read: the location line, then the description."""
+    parts = [job.location_text, job.description]
+    return "\n".join(p for p in parts if p)
 
 
 def refresh_decisions(session: Session, job: Job) -> int:
@@ -218,7 +241,7 @@ def refresh_decisions(session: Session, job: Job) -> int:
         ):
             continue
         result = eligibility.evaluate(
-            job.description,
+            posting_text(job),
             eligibility.CandidateFacts(
                 candidate_id=str(candidate.id), country_code=candidate.country_code
             ),
