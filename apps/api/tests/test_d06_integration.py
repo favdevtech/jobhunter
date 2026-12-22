@@ -477,3 +477,25 @@ def test_pilot_report_api_is_admin_only(client: TestClient) -> None:
     assert member.status_code == 403
     lead = client.get("/api/v1/pilot/report", headers=login(client, "lead@example.test"))
     assert lead.status_code == 200 and lead.json()["status"] == "pending"
+
+
+def test_alerts_whose_decision_changed_are_hidden_and_not_sent(demo: Session) -> None:
+    from leo.alerts import TestTransport, deliver_pending, generate_alerts, visible_notifications
+    from leo.models import Candidate, User
+    from leo.reviews import update_candidate
+
+    enable_telegram(demo, "pl.recruiter@example.test")
+    generate_alerts(demo, NOW)
+    demo.commit()
+    user = demo.scalar(select(User).where(User.email == "pl.recruiter@example.test"))
+    assert user is not None and len(visible_notifications(demo, user)) == 1
+
+    # A corrected decision (here: the profile moves to Germany) withdraws the alert.
+    pl = demo.scalar(select(Candidate).where(Candidate.slug == "pl"))
+    assert pl is not None
+    update_candidate(demo, pl, {"country_code": "DE"})
+    demo.commit()
+    assert visible_notifications(demo, user) == []
+    transport = TestTransport()
+    assert deliver_pending(demo, transport, NOW)["cancelled"] == 1
+    assert transport.sent == []

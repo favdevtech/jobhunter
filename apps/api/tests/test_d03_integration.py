@@ -140,7 +140,8 @@ def test_updated_description_triggers_reevaluation(
             .where(JobMatch.job_id == job.id, JobMatch.is_current)
         ).all()
     )
-    assert current == {"pl": "excluded", "ro": "eligible"}
+    # The location field says Poland but the text says Romania: a person decides.
+    assert current == {"pl": "review", "ro": "review"}
 
 
 def test_concurrent_runs_for_one_source_do_not_overlap(

@@ -8,7 +8,7 @@ endif
 API := apps/api
 WEB := apps/web
 
-.PHONY: help setup up migrate demo dev worker check collect alerts backup restore-check pilot e2e down
+.PHONY: help setup up migrate demo dev worker check collect alerts backup restore-check pilot reevaluate e2e down
 
 help:
 	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-13s %s\n", $$1, $$2}'
@@ -68,8 +68,13 @@ restore-check: ## Restore the newest backup into a throwaway database and compar
 pilot: ## Print the pilot report (measured vs planned coverage) as Markdown
 	cd $(API) && uv run python -m leo.pilot --markdown $(if $(DAYS),--days $(DAYS))
 
-e2e: demo ## Browser smoke test against the seeded demo
-	cd $(WEB) && npx playwright test
+e2e: ## Browser tests against their own database (E2E_DB, default leo_e2e), never leo_dev
+	@set -e; url=$$(cd $(API) && uv run python -m leo.devdb e2e-url $(or $(E2E_DB),leo_e2e) 2>/dev/null); \
+	cd $(API) && DATABASE_URL=$$url uv run alembic upgrade head && DATABASE_URL=$$url uv run python -m leo.demo; \
+	cd ../web && DATABASE_URL=$$url npx playwright test
+
+reevaluate: ## Recompute decisions after a rule change and refresh alerts
+	cd $(API) && uv run python -m leo.devdb reevaluate
 
 down: ## Stop services, keeping stored data
 	docker compose stop

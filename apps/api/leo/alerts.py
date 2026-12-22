@@ -15,7 +15,7 @@ from typing import Any, Protocol
 from urllib.parse import urlencode, urlsplit
 
 import httpx
-from sqlalchemy import and_, func, or_, select, true
+from sqlalchemy import ColumnElement, and_, exists, func, or_, select, true
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.orm import Session
 
@@ -107,6 +107,25 @@ def message_text(payload: dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------- generation
+
+
+def still_eligible() -> ColumnElement[bool]:
+    """SQL condition: the alert's job is still active and still eligible for its candidate.
+
+    Alerts are kept for the record, but one whose decision changed (a rule fix, a profile
+    edit, a reviewer's call or a closed job) is no longer shown or sent.
+    """
+    return exists(
+        select(JobMatch.id)
+        .join(Job, Job.id == JobMatch.job_id)
+        .where(
+            JobMatch.job_id == Notification.job_id,
+            JobMatch.candidate_id == Notification.candidate_id,
+            JobMatch.is_current.is_(True),
+            func.coalesce(JobMatch.resolution, JobMatch.decision) == "eligible",
+            Job.status == "active",
+        )
+    )
 
 
 def generate_alerts(
@@ -264,7 +283,19 @@ def deliver_pending(
         .with_for_update(skip_locked=True)
     ).all()
     result = {"sent": 0, "failed": 0, "cancelled": 0, "retrying": 0}
+    current = set(
+        session.scalars(
+            select(Notification.id).where(
+                Notification.id.in_([n.id for n in notes]), still_eligible()
+            )
+        )
+    )
     for note in notes:
+        if note.id not in current:
+            note.status = "cancelled"
+            note.last_error = "job no longer eligible for this candidate"
+            result["cancelled"] += 1
+            continue
         settings = _still_allowed(session, note)
         if settings is None or settings.telegram_chat_id is None:
             note.status = "cancelled"
@@ -319,7 +350,11 @@ def visible_notifications(
                 CandidateMembership.user_id == user.id,
             ),
         )
-        .where(Notification.user_id == user.id, Notification.channel == "dashboard")
+        .where(
+            Notification.user_id == user.id,
+            Notification.channel == "dashboard",
+            still_eligible(),
+        )
         .order_by(Notification.created_at.desc())
         .limit(limit)
     )

@@ -2,6 +2,25 @@
 
 Newest task first. Each section follows the handoff template in the project guide.
 
+## V1 / Fix — Multi-location eligibility (rule version 3)
+
+**Status:** verified (2026-12-22) on synthetic tests and by replaying the 230 live GitLab
+Greenhouse postings (read-only) through the rules.
+
+- Cause: "The base salary range ... is currently for residents of the EU" was read as a
+  residency requirement, and residency overrode the listed locations, so roles listed for
+  Israel, Poland and the UK became eligible for Romania (11 GitLab postings).
+- Fixed: pay and benefits sentences are not residency rules; residency narrows but never widens
+  the listed locations (disjoint means review); every country of a list counts; team
+  descriptions are not a hiring scope; South Korea and KSA are recognised.
+- Replay result for Romania: 0 eligible (none of GitLab's postings lists Romania), 20 review,
+  210 excluded. Poland: 16 eligible, each listing Poland.
+- Alerts whose decision is no longer eligible are hidden and never sent.
+- `make e2e` now uses its own database (`leo_e2e`), so browser tests no longer add
+  "E2E Review Co" or sample employers to `leo_dev`.
+- New: `make reevaluate` recomputes old decisions at once and refreshes alerts.
+- Checks: `make check` 196 passed; `make e2e` 11 passed on `leo_e2e`, `leo_dev` untouched.
+
 ## V1 / D06 — Alerts, backups and the pilot report
 
 **Status:** verified (2026-12-22) on synthetic data. **Pilot: pending**, because no live source

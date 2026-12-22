@@ -93,3 +93,8 @@ back one step. Every migration so far is additive and has a downgrade.
 Planned coverage comes from `PILOT_TARGET_EMPLOYERS` (default 100). "Measured" counts only
 employers with a complete, successful live run in the window; until there is one, the report
 says **pending**.
+
+## Browser tests
+
+`make e2e` creates and uses a separate `leo_e2e` database (`E2E_DB=` to change it), seeds the
+demo there and runs Playwright against it. Your `leo_dev` data is never touched.

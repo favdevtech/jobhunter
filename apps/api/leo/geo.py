@@ -70,6 +70,8 @@ _COUNTRIES: dict[str, tuple[str, tuple[str, ...], str]] = {
     "NZ": ("New Zealand", ("new zealand",), "Pacific/Auckland"),
     "SG": ("Singapore", ("singapore",), "Asia/Singapore"),
     "JP": ("Japan", ("japan",), "Asia/Tokyo"),
+    "KR": ("South Korea", ("south korea", "korea", "republic of korea"), "Asia/Seoul"),
+    "SA": ("Saudi Arabia", ("saudi arabia", "ksa"), "Asia/Riyadh"),
 }
 
 COUNTRY_NAMES: dict[str, str] = {code: v[0] for code, v in _COUNTRIES.items()}
@@ -77,7 +79,7 @@ COUNTRY_ALIASES: dict[str, str] = {alias: code for code, v in _COUNTRIES.items()
 DEFAULT_TIMEZONES: dict[str, str] = {code: v[2] for code, v in _COUNTRIES.items()}
 
 # Abbreviations that are also ordinary words count only when written in capitals.
-CASE_SENSITIVE_ALIASES = {"us", "usa", "uk", "uae"}
+CASE_SENSITIVE_ALIASES = {"us", "usa", "uk", "uae", "ksa"}
 
 EU = frozenset(
     {

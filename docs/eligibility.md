@@ -1,4 +1,4 @@
-# Eligibility policy (rule version 2)
+# Eligibility policy (rule version 3)
 
 `apps/api/leo/eligibility.py` is a pure function: posting text and provider fields plus
 candidate facts in, decision out. Same inputs, same result. Every decision stores the rule IDs,
@@ -22,8 +22,8 @@ Unknown is never treated as yes or no. A ranking score is accepted by the functi
 | R-TRAVEL-1 | TRAVEL_REQUIRED | Travel with mandatory wording (mandatory, required, quarterly, 25%) and not negated |
 | R-RELOC-1 | RELOCATION_REQUIRED | Relocation required (an offered relocation package is not a conflict) |
 | R-INTERVIEW-1 | IN_PERSON_INTERVIEW | An interview that must be in person |
-| R-RESIDENCY-1 | RESIDENCY_MATCH / MISMATCH, CONFLICTING_RESIDENCY | "Must reside in", "X residents only", "US residency required". A specific residency rule narrows a general remote label. Different requirements in separate sentences go to review |
-| R-SCOPE-1 | LOCATION_MATCH / MISMATCH, CONFLICTING_LOCATION, LOCATION_UNKNOWN | Remote scope such as "Remote across Europe", "EMEA remote", "Remote - Poland" (location line). Regions: EU, EEA, Europe, CEE, EMEA, North America, worldwide |
+| R-RESIDENCY-1 | RESIDENCY_MATCH / MISMATCH, CONFLICTING_RESIDENCY | "Must reside in", "X residents only", "US residency required". A specific residency rule narrows a general remote label but never widens the listed locations: a candidate must be in both. If the listed locations and the residency requirement do not overlap, the posting goes to review (CONFLICTING_LOCATION). Every country in a list counts ("Israel, Poland, Romania or the UK"). Pay and benefits sentences ("the salary range is for residents of the EU") are not residency rules. Different requirements in separate sentences go to review |
+| R-SCOPE-1 | LOCATION_MATCH / MISMATCH, CONFLICTING_LOCATION, LOCATION_UNKNOWN | Remote scope such as "Remote across Europe", "EMEA remote", "Remote - Poland" (location line). Regions: EU, EEA, Europe, CEE, EMEA, North America, worldwide. Sentences that describe the team ("our team is distributed across EMEA and APAC") are not a hiring scope |
 | R-EXCEPT-1 | COUNTRY_EXCLUDED | "except Poland", "excluding", "other than" |
 | R-TBC-1 | HIRING_COUNTRIES_UNCONFIRMED | "Hiring countries to be confirmed" |
 | R-WORKAUTH-1 | WORK_AUTHORIZATION_MATCH / UNVERIFIED | "Right to work in X", "UK work visa required". Satisfied only by the home country or verified work rights |
@@ -47,8 +47,14 @@ is just text: it matches no rule.
 
 A new decision is written whenever the rule version, the candidate version or the job version
 changes; the previous one is kept as history. Editing a candidate's facts bumps its version and
-recomputes its decisions immediately. Rule version upgrades are applied by `make demo` and by
-the worker's daily maintenance.
+recomputes its decisions immediately. Rule version upgrades are applied by `make reevaluate` (immediately), by `make demo` and by
+the worker's daily maintenance. Alerts whose decision is no longer eligible are hidden from
+the Alerts page and are not sent; they stay in the database as history.
+
+Rule version 3 (2026-12-22) fixed decisions found on live GitLab postings: a salary sentence
+mentioning "residents of the EU" had made three-country roles (Israel, Poland, UK) eligible
+for Romania; middle countries of long lists were dropped; team-description sentences widened
+the location; South Korea and Saudi Arabia (KSA) were not recognised.
 
 ## Review queue
 

@@ -32,7 +32,7 @@ from leo.geo import (
     place_codes,
 )
 
-RULE_VERSION = "2"
+RULE_VERSION = "3"
 
 __all__ = [
     "COUNTRY_ALIASES",
@@ -129,6 +129,24 @@ _INTERVIEW = re.compile(r"\binterviews?\b", re.I)
 _IN_PERSON = re.compile(r"\b(in[- ]person|on[- ]?site|face[- ]to[- ]face|at our office)\b", re.I)
 _B2B = re.compile(r"\b(b2b|contractor only|as a contractor|self-employed|own company)\b", re.I)
 _TBC = re.compile(r"\b(to be confirmed|tbc|to be determined|tbd|pending confirmation)\b", re.I)
+# Pay and benefits sentences ("the salary range is for residents of the EU") describe where a
+# pay band applies, not who may be hired, so they never set a residency requirement.
+_PAY_CONTEXT = re.compile(
+    r"\b(salary|salaries|pay range|pay band|base pay|compensation|wage|bonus|equity|"
+    r"incentive pay|benefits?)\b",
+    re.I,
+)
+# "Our team is distributed across EMEA and APAC" describes colleagues, not where the hire may
+# work, unless the same sentence also talks about hiring.
+_TEAM_CONTEXT = re.compile(
+    r"\b(team|teams|group|colleagues|engineers|customers|clients|offices)\b", re.I
+)
+_SPREAD = re.compile(r"\b(distributed|across|spread|around the (?:world|globe))\b", re.I)
+_HIRING_CONTEXT = re.compile(
+    r"\b(hire|hiring|candidates?|applicants?|open to|you can work|work from|based in|"
+    r"located in|this role|this position)\b",
+    re.I,
+)
 _LOCATION_WORDS = re.compile(r"\b(countr(?:y|ies)|location|locations|region|hiring)\b", re.I)
 _WORK_AUTH = re.compile(
     r"\b(right to work|work(?:ing)? (?:permit|authori[sz]ation|visa)|authori[sz]ed to work|"
@@ -218,13 +236,21 @@ def _sentences(text: str) -> list[str]:
 
 
 def _codes(match: re.Match[str]) -> frozenset[str]:
-    """All countries named by the place groups of a match (case rules applied)."""
+    """All countries named in the place list of a match (case rules applied).
+
+    A repeated regex group keeps only its last capture, so "Israel, Poland, Romania or the
+    United Kingdom" would lose Poland and Romania. The list is rescanned instead, starting at
+    the first place group so words before it ("reside in") are never read as places.
+    """
+    starts = [match.start(i) for i in range(1, (match.re.groups or 0) + 1) if match.start(i) >= 0]
+    if not starts:
+        return frozenset()
+    span = match.string[min(starts) : match.end()]
     out: set[str] = set()
-    for value in match.groups():
-        if value:
-            codes = place_codes(value)
-            if codes:
-                out |= codes
+    for found in _PLACE_ANY.finditer(span):
+        codes = place_codes(found.group(1))
+        if codes:
+            out |= codes
     return frozenset(out)
 
 
@@ -337,6 +363,14 @@ def _hard_conflicts(sentences: list[str], posting: PostingFacts) -> list[_Findin
     return found
 
 
+def _describes_team(sentence: str) -> bool:
+    return bool(
+        _TEAM_CONTEXT.search(sentence)
+        and _SPREAD.search(sentence)
+        and not _HIRING_CONTEXT.search(sentence)
+    )
+
+
 def _remote_confirmed(sentences: list[str], posting: PostingFacts) -> str | None:
     if posting.workplace_type == "remote":
         return "workplace_type: remote"
@@ -362,14 +396,17 @@ def _location(sentences: list[str], candidate: CandidateFacts) -> list[_Finding]
             exceptions.append((s, _codes(m)))
         core = _strip_exceptions(s)
         req: set[str] = set()
-        for pattern in _RESIDENCY:
-            for m in pattern.finditer(core):
-                req |= _codes(m)
+        if not _PAY_CONTEXT.search(core):
+            for pattern in _RESIDENCY:
+                for m in pattern.finditer(core):
+                    req |= _codes(m)
         if req:
             requirements.append((s, frozenset(req)))
             continue
         if _WORK_AUTH.search(s):
             continue  # work authorization is handled separately
+        if _describes_team(core):
+            continue
         if _REMOTE.search(core):
             places = _places_in(core)
             if places:
@@ -410,7 +447,30 @@ def _location(sentences: list[str], candidate: CandidateFacts) -> list[_Finding]
             if len(required) <= 3
             else "the listed region"
         )
-        if home in required:
+        listed = frozenset().union(*(codes for _, codes in scopes)) if scopes else None
+        if listed is not None and WORLDWIDE not in listed and not (required & listed):
+            # "Remote, Poland" but "must reside in Romania": the posting contradicts itself.
+            findings.append(
+                _Finding(
+                    "R-RESIDENCY-1",
+                    "CONFLICTING_LOCATION",
+                    Decision.REVIEW,
+                    f"{scopes[0][0]} | {evidence}",
+                    "The listed locations and the residency requirement do not overlap.",
+                )
+            )
+        elif home in required and listed is not None and home not in listed:
+            # A residency rule narrows the listed locations; it never widens them.
+            findings.append(
+                _Finding(
+                    "R-SCOPE-1",
+                    "LOCATION_MISMATCH",
+                    Decision.EXCLUDED,
+                    scopes[0][0],
+                    f"Remote work is limited to locations that do not include {home_name}.",
+                )
+            )
+        elif home in required:
             findings.append(
                 _Finding(
                     "R-RESIDENCY-1",

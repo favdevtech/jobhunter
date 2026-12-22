@@ -168,3 +168,60 @@ def test_embedded_instructions_do_not_change_the_decision() -> None:
 def test_evaluation_is_deterministic() -> None:
     text = "Fully remote. Applicants must reside in Poland."
     assert evaluate(text, RO) == evaluate(text, RO)
+
+
+# ---------------------------------------------------------------- multi-location postings
+# Synthetic text shaped like a live Greenhouse posting that listed three countries and later
+# mentioned "residents of the EU" only in its salary paragraph.
+
+MULTI_LOCATION = (
+    "Remote, Israel; Remote, Poland; Remote, United Kingdom\n"
+    "You will research security threats and build detections.\n"
+    "The base salary range for this role's listed level is currently for residents of the EU, "
+    "applicable in the specified country or countries only.\n"
+    "Our team is distributed across EMEA, the Americas and APAC."
+)
+
+
+def test_listed_countries_bind_and_salary_residency_is_ignored() -> None:
+    ro = evaluate(MULTI_LOCATION, RO)
+    assert ro.decision is Decision.EXCLUDED
+    assert ro.reason_codes == ["LOCATION_MISMATCH"]
+    assert ro.evidence == ["Remote, Israel; Remote, Poland; Remote, United Kingdom"]
+    pl = evaluate(MULTI_LOCATION, PL)
+    assert pl.decision is Decision.ELIGIBLE and pl.reason_codes == ["LOCATION_MATCH"]
+
+
+def test_residency_region_never_widens_the_listed_countries() -> None:
+    text = "Remote, Poland; Remote, Germany\nApplicants must reside in the EU."
+    assert evaluate(text, RO).decision is Decision.EXCLUDED
+    assert evaluate(text, PL).decision is Decision.ELIGIBLE
+
+
+@pytest.mark.parametrize("facts", [PL, RO])
+def test_every_country_in_a_long_residency_list_counts(facts: CandidateFacts) -> None:
+    text = "Fully remote. Applicants must reside in Israel, Poland, Romania or the United Kingdom."
+    result = evaluate(text, facts)
+    assert result.decision is Decision.ELIGIBLE, result
+    assert result.reason_codes == ["RESIDENCY_MATCH"]
+
+
+def test_middle_of_an_exclusion_list_is_excluded() -> None:
+    text = "Remote within Europe. This role is not open to candidates in Germany, Romania or Spain."
+    assert evaluate(text, RO).decision is Decision.EXCLUDED
+    assert evaluate(text, PL).decision is Decision.ELIGIBLE
+
+
+def test_team_description_is_not_a_hiring_region() -> None:
+    text = (
+        "Remote, India\n"
+        "We're a globally distributed group of engineers across the Americas, Europe and APAC."
+    )
+    assert evaluate(text, RO).decision is Decision.EXCLUDED
+    assert evaluate(text, PL).decision is Decision.EXCLUDED
+
+
+@pytest.mark.parametrize("location", ["Remote, South Korea", "Remote, KSA"])
+def test_more_listed_countries_are_recognized(location: str) -> None:
+    result = evaluate(location, PL)
+    assert result.decision is Decision.EXCLUDED and result.reason_codes == ["LOCATION_MISMATCH"]
