@@ -167,3 +167,45 @@ export type SourceHealth = {
   last_error: string | null;
   last_run: { status: string; records_seen: number; created: number; finished_at: string | null } | null;
 };
+
+export type AlertPayload = {
+  title: string;
+  company: string;
+  region: string | null;
+  salary: { min?: number | null; max?: number | null; currency?: string | null; summary?: string } | null;
+  age_days: number;
+  age_basis: "published" | "discovered";
+  apply_url: string;
+  view_url: string;
+  candidate: string;
+};
+export type AppNotification = {
+  id: string;
+  event: string;
+  job_id: string;
+  candidate_id: string;
+  payload: AlertPayload;
+  created_at: string;
+  read_at: string | null;
+  action: "viewed" | "ignored" | null;
+};
+export type NotificationList = { items: AppNotification[]; unread: number };
+export type NotificationSettings = {
+  dashboard_enabled: boolean;
+  telegram_enabled: boolean;
+  telegram_chat_id: string | null;
+  telegram_transport: "test" | "live";
+};
+export type PilotReport = {
+  status: "measured" | "pending";
+  status_note: string;
+  window_days: number;
+  generated_at: string;
+  coverage: {
+    planned_employers: number;
+    configured_employers: number;
+    measured_employers: number;
+    all_employers: number;
+  };
+  [section: string]: unknown;
+};

@@ -8,10 +8,10 @@ endif
 API := apps/api
 WEB := apps/web
 
-.PHONY: help setup up migrate demo dev worker check collect e2e down
+.PHONY: help setup up migrate demo dev worker check collect alerts backup restore-check pilot e2e down
 
 help:
-	@grep -hE '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-13s %s\n", $$1, $$2}'
 
 setup: ## Check tools, create .env without overwriting secrets, install dependencies
 	@command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/"; exit 1; }
@@ -55,6 +55,18 @@ check: ## Lint, type-check and run isolated automated tests
 
 collect: ## Collect one source now: make collect SOURCE=greenhouse/board (or ALL=1)
 	cd $(API) && uv run python -m leo.collect $(if $(ALL),--all,--source $(SOURCE))
+
+alerts: ## Create missing alerts and deliver pending ones once (test transport unless live)
+	cd $(API) && uv run python -c "from leo.worker import alerts_task; print(alerts_task())"
+
+backup: ## Dump the database to backups/ with a manifest of row counts
+	cd $(API) && uv run python -m leo.backup dump
+
+restore-check: ## Restore the newest backup into a throwaway database and compare
+	cd $(API) && uv run python -m leo.backup restore-check $(FILE)
+
+pilot: ## Print the pilot report (measured vs planned coverage) as Markdown
+	cd $(API) && uv run python -m leo.pilot --markdown $(if $(DAYS),--days $(DAYS))
 
 e2e: demo ## Browser smoke test against the seeded demo
 	cd $(WEB) && npx playwright test

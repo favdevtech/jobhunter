@@ -2,6 +2,88 @@
 
 Newest task first. Each section follows the handoff template in the project guide.
 
+## V1 / D06 — Alerts, backups and the pilot report
+
+**Status:** verified (2026-12-22) on synthetic data. **Pilot: pending**, because no live source
+has completed a successful run yet (this sandbox cannot reach provider hosts).
+
+### What the user can now do
+
+- See dashboard alerts for new eligible jobs (title, company, region, salary when known, age
+  with its basis, and links) on the new **Alerts** page, with an unread count in the header.
+- Mark an alert viewed (View opens the explorer filtered to it) or ignored. "Prepare
+  (available in V2)" is shown but disabled; nothing is ever submitted on anyone's behalf.
+- Turn dashboard alerts and Telegram on or off per user, with a Telegram chat id. Telegram uses
+  a local **test transport** that records messages and sends nothing, unless the operator sets
+  `TELEGRAM_TRANSPORT=live` and `TELEGRAM_BOT_TOKEN`.
+- Alerts are created after each collection run, after a review is resolved as eligible, after a
+  candidate profile edit, and every 2 minutes by the worker (`leo.alerts`), which also delivers
+  pending Telegram alerts with retries (5 attempts, exponential backoff).
+- Each alert is unique per recipient, candidate, job, event and channel (a database constraint),
+  so retries, repeated runs and restarts never send twice. Disabling a channel or losing access
+  to a candidate cancels anything still queued.
+- `make backup` writes a `pg_dump` archive and a manifest (schema revision, row counts) to
+  `backups/`; `make restore-check` restores the newest one into a throwaway database, compares
+  it with the manifest, and drops it.
+- Admins see a **Pilot** page (`GET /api/v1/pilot/report`, `make pilot`) with planned,
+  configured and measured coverage kept apart, run success and failure, duplicate rate, stale
+  links, reviewed decisions, time to discovery and resource use. It says **pending** until a
+  live source completes a successful run in the window.
+
+### Files changed and migrations added
+
+- Migration `0006`: `notification_settings`, `notifications` (unique `uq_notifications_dedup`),
+  `notification_deliveries` (delivery audit, test transport included).
+- `apps/api/leo/alerts.py`, `api_alerts.py`, `backup.py`, `pilot.py`; hooks in `runs.py` and
+  `api_reviews.py`; `worker.py` adds the `leo.alerts` Beat task; `demo.py` seeds demo alerts.
+- Web: `app/alerts/page.tsx`, `app/pilot/page.tsx`, header unread badge and links.
+- Tests: `tests/test_d06_integration.py` (17), `e2e/d06-alerts.spec.ts` (3).
+- Makefile: `alerts`, `backup`, `restore-check`, `pilot`. `.env.example`: `TELEGRAM_TRANSPORT`,
+  `TELEGRAM_BOT_TOKEN`, `PILOT_TARGET_EMPLOYERS`, `BACKUP_TOOL`. `.gitignore`: `backups/`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, format, mypy strict clean; **pytest 187 passed**; `tsc` clean |
+| `make e2e` (twice in a row) | exit 0 both times. **Playwright 11 passed** |
+| `alembic upgrade head`, `downgrade 0005`, `upgrade head`, `alembic check` | all succeeded, no drift |
+| `python -m leo.backup dump` then `restore-check` on the dev database | `"ok": true`, revision 0006, no mismatches |
+| `make alerts`, `make pilot` | ran; pilot reports `pending` with planned 100, measured 0 |
+
+### Fixture coverage versus live verification
+
+- Fixture and test transport only. **No Telegram message was sent** and no bot token was used.
+  The Telegram request shape is tested against `httpx.MockTransport`.
+- Done-when coverage: two generation passes and a worker retry produce one alert per intended
+  recipient (PL recruiter and lead, not the RO recruiter); a failed then successful delivery
+  sends exactly once; disabled dashboard or Telegram channels send nothing; a backup restores
+  into an isolated database that is then dropped; the pilot report keeps planned, configured
+  and measured coverage apart and is `pending` without a successful live run.
+- Backup used local `pg_dump` 16. The Docker fallback (`docker compose exec db pg_dump`) was
+  not run here because there is no Docker daemon.
+
+### Known limitations and unresolved decisions
+
+- Telegram buttons must be public https links, so the "View" button is left out while
+  `WEB_URL` is localhost; "Open posting" is always included.
+- Alerts cover only "new eligible job" events in the last 7 days. There is no digest or quiet
+  hours yet.
+- The pilot cannot be measured from this sandbox. Run it on a machine with internet access:
+  `make worker` for a few days, then `make pilot`.
+- Backups are local files; copying them off the machine is up to the operator.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, sign in as `pl.recruiter@example.test`, open Alerts. `make backup &&
+make restore-check`. `make pilot`. Roll back with `cd apps/api && uv run alembic downgrade 0005`.
+
+### Next task and its first concrete action
+
+V1 is complete on synthetic data. Run the pilot against live boards: import the employer
+workbook on a machine with internet access, start `make worker`, and after a few days run
+`make pilot` to replace "pending" with measured coverage. Then start V2.
+
 ## V1 / D05 — Make daily discovery usable
 
 **Status:** verified (2026-12-22) on synthetic data.

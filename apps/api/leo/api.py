@@ -13,6 +13,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
 from leo import explorer
+from leo.api_alerts import router as alerts_router
 from leo.api_employers import router as employers_router
 from leo.api_reviews import router as reviews_router
 from leo.config import get_settings
@@ -347,3 +348,4 @@ def get_job(
 app.include_router(router)
 app.include_router(employers_router)
 app.include_router(reviews_router)
+app.include_router(alerts_router)

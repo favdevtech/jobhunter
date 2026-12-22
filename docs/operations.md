@@ -63,3 +63,33 @@ provider states; lower a priority in the workbook to slow a source down.
 
 `cd apps/api && uv run alembic upgrade head` to upgrade, `uv run alembic downgrade -1` to roll
 back one step. Every migration so far is additive and has a downgrade.
+
+## Alerts
+
+- The worker's `leo.alerts` task (every 2 minutes) creates missing alerts and delivers pending
+  Telegram ones. `make alerts` runs it once.
+- Telegram stays on the test transport unless `TELEGRAM_TRANSPORT=live` and
+  `TELEGRAM_BOT_TOKEN` are set in `.env`. The token is never logged. Each user still has to
+  enable Telegram and give a chat id on the Alerts page.
+- To stop all external messages, set `TELEGRAM_TRANSPORT=test` and restart the worker. Pending
+  Telegram alerts stay queued and are delivered to the test transport.
+- `notification_deliveries` records every hand-off to a transport, successful or not.
+
+## Backups
+
+- `make backup` writes `backups/leo-<db>-<UTC time>.dump` and a `.json` manifest.
+- `make restore-check` (or `FILE=backups/....dump`) restores into a new `leo_restore_*`
+  database, compares the revision and every table's row count with the manifest, then drops it.
+  It never touches the live database.
+- `BACKUP_TOOL=auto` uses local `pg_dump` when its major version is at least the server's,
+  otherwise `docker compose exec db`. On Windows with WSL, either install
+  `postgresql-client-16` in Ubuntu or leave Docker Desktop running.
+- To restore for real, stop the API and worker, then
+  `pg_restore --clean --if-exists --no-owner -d leo_dev <file>`.
+
+## Pilot report
+
+`make pilot` (or the Pilot page, admins only) reports the last 7 days (`DAYS=14` to change).
+Planned coverage comes from `PILOT_TARGET_EMPLOYERS` (default 100). "Measured" counts only
+employers with a complete, successful live run in the window; until there is one, the report
+says **pending**.

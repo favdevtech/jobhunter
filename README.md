@@ -55,6 +55,18 @@ The integration tests create and drop their own database through `TEST_DATABASE_
 they never touch `leo_dev`. Browser tests use Playwright's Chromium, or an installed Chrome if
 `CHROME_PATH` is set in `.env`.
 
+## Day-to-day operations
+
+```bash
+make worker          # collection worker, scheduler and alert delivery
+make alerts          # create and deliver alerts once (Telegram uses a test transport)
+make backup          # pg_dump to backups/ with a row-count manifest
+make restore-check   # restore the newest backup into a throwaway database and compare
+make pilot           # pilot report: planned vs measured coverage ("pending" without live data)
+```
+
+See [docs/operations.md](docs/operations.md) for schedules, retries, alerts and backups.
+
 ## Stop and clean up
 
 ```bash

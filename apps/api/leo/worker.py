@@ -13,6 +13,7 @@ from typing import Any
 from celery import Celery
 from celery.schedules import crontab
 
+from leo.alerts import configured_transport, deliver_pending, generate_alerts
 from leo.db import get_sessionmaker
 from leo.runs import daily_maintenance, execute_run, schedule_due
 
@@ -25,6 +26,7 @@ celery_app.conf.update(
     timezone="UTC",
     beat_schedule={
         "schedule-due-sources": {"task": "leo.schedule_due_sources", "schedule": 60.0},
+        "alerts": {"task": "leo.alerts", "schedule": 120.0},
         "daily-maintenance": {
             "task": "leo.daily_maintenance",
             "schedule": crontab(hour=3, minute=15),
@@ -58,6 +60,18 @@ def daily_maintenance_task() -> dict[str, Any]:
         result = daily_maintenance(session)
         session.commit()
     return result
+
+
+@celery_app.task(name="leo.alerts")  # type: ignore[untyped-decorator]
+def alerts_task() -> dict[str, int]:
+    """Create any missing alerts, then deliver pending Telegram ones (test transport by default)."""
+    transport = configured_transport()
+    with get_sessionmaker()() as session:
+        created = generate_alerts(session)
+        session.commit()
+        result = deliver_pending(session, transport)
+        session.commit()
+    return {"created": created, **result}
 
 
 def dispatch_run(run_id: uuid.UUID) -> None:

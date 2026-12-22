@@ -10,6 +10,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from leo.alerts import generate_alerts
 from leo.deps import AdminDep, SessionDep, UserDep, accessible_candidates, authorized_candidate
 from leo.geo import default_timezone
 from leo.importer import posting_text
@@ -122,6 +123,7 @@ def resolve(match_id: uuid.UUID, body: ResolveIn, user: UserDep, session: Sessio
         )
     except ReviewError as exc:
         raise _error(exc) from exc
+    generate_alerts(session)
     session.commit()
     assert match.resolution is not None and match.resolved_at is not None
     return ResolveOut(
@@ -207,5 +209,6 @@ def patch_candidate(
         written = update_candidate(session, candidate, changes)
     except ReviewError as exc:
         raise _error(exc) from exc
+    generate_alerts(session)
     session.commit()
     return {"candidate": _candidate_detail(candidate), "decisions_recomputed": written}

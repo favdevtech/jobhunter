@@ -9,6 +9,7 @@ from datetime import datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from leo.alerts import generate_alerts
 from leo.collection import FetcherFactory, collect_source, default_fetcher
 from leo.importer import reevaluate, refresh_job_status
 from leo.models import (
@@ -189,6 +190,9 @@ def execute_run(
         run.error_summary = "; ".join(outcome.warnings)[:2000] or "incomplete snapshot"
     source.consecutive_failures = 0
     _finish(run, status, now)
+    session.commit()
+    # New eligible jobs become alerts right away. Delivery happens in its own task.
+    generate_alerts(session, now)
     session.commit()
     return RunDecision(status=status)
 
