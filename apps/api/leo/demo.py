@@ -11,12 +11,13 @@ import os
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
+from leo.alerts import generate_alerts
 from leo.db import get_sessionmaker
-from leo.importer import counts, import_posting, load_fixture
-from leo.models import Candidate, CandidateMembership, User
+from leo.importer import counts, import_posting, load_fixture, reevaluate
+from leo.models import Candidate, CandidateMembership, Notification, User
 from leo.security import hash_password, verify_password
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -76,7 +77,20 @@ def run(fixture: Path, profiles_path: Path, demo_password: str) -> dict[str, int
         seed_profiles(session, profiles, demo_password)
         for posting in load_fixture(fixture):
             import_posting(session, posting)
+        reevaluate(session)
         return counts(session)
+
+
+def seed_alerts() -> int:
+    """Dashboard alerts for the synthetic posting, whatever its age, with actions cleared."""
+    with get_sessionmaker()() as session, session.begin():
+        demo_users = select(User.id).where(User.email.like("%@example.test"))
+        session.execute(
+            update(Notification)
+            .where(Notification.user_id.in_(demo_users))
+            .values(read_at=None, action=None, action_at=None)
+        )
+        return generate_alerts(session, window=None)
 
 
 def main() -> None:
@@ -88,6 +102,7 @@ def main() -> None:
     if len(demo_password) < 8:
         raise SystemExit("Set DEMO_PASSWORD (8+ characters) in .env before seeding demo users.")
     result = run(args.fixture, args.profiles, demo_password)
+    result["alerts_created"] = seed_alerts()
     print(json.dumps(result, sort_keys=True))
     web = os.environ.get("WEB_URL", "http://localhost:3000")
     print(f"Demo ready. Open {web} and sign in as lead@example.test with DEMO_PASSWORD.")

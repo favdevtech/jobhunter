@@ -29,6 +29,7 @@ class SourceRunOutcome:
     updated: int = 0
     unchanged: int = 0
     rejected: int = 0
+    reactivated: int = 0
     complete: bool = False
     cursor: str | None = None
     warnings: list[str] = field(default_factory=list)
@@ -79,6 +80,8 @@ def collect_source(
         imported = import_posting(session, posting)
         outcome.records_seen += 1
         outcome.seen_external_ids.append(posting.external_job_id)
+        if imported.reactivated:
+            outcome.reactivated += 1
         if imported.job_created:
             outcome.created += 1
         elif imported.job_updated:

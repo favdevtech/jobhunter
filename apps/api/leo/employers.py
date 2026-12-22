@@ -15,7 +15,7 @@ from openpyxl import load_workbook
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from leo.eligibility import COUNTRY_ALIASES, COUNTRY_NAMES
+from leo.geo import COUNTRY_ALIASES, COUNTRY_NAMES
 from leo.importer import normalize_company_name
 from leo.models import Company, CompanyImportPreview, CompanySource, utcnow
 from leo.sources.registry import SUPPORTED_PROVIDERS

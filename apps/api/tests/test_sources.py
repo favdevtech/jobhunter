@@ -332,3 +332,19 @@ def test_parse_retry_after_http_date() -> None:
 def test_canonical_url_strips_tracking_but_keeps_role_params() -> None:
     url = "HTTPS://Jobs.Example.com/careers/?gh_jid=123&utm_source=x&ref=abc&lever-source=li#top"
     assert canonical_url(url) == "https://jobs.example.com/careers?gh_jid=123"
+
+
+def test_dns_failure_is_a_temporary_network_error() -> None:
+    from leo.netsafety import ResolutionError
+
+    def no_dns(host: str) -> list[str]:
+        raise ResolutionError("cannot resolve")
+
+    fetcher = SafeFetcher(
+        frozenset({"boards-api.greenhouse.io"}),
+        transport=httpx.MockTransport(serve({})),
+        resolver=no_dns,
+    )
+    with pytest.raises(FetchError) as info:
+        fetcher.get_json("https://boards-api.greenhouse.io/v1/boards/x/jobs")
+    assert info.value.kind == "network" and info.value.temporary

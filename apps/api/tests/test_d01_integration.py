@@ -103,7 +103,13 @@ def test_concurrent_imports_keep_one_record(session: Session) -> None:
 
     run_demo()  # seeds profiles
     posting = load_fixture(FIXTURES / "postings/e01_poland_only.json")[0]
-    posting = posting.model_copy(update={"external_job_id": "PL-002"})
+    posting = posting.model_copy(
+        update={
+            "external_job_id": "PL-002",
+            "source_url": "https://example.invalid/jobs/PL-002",
+            "apply_url": "https://example.invalid/apply/PL-002",
+        }
+    )
     errors: list[BaseException] = []
     barrier = threading.Barrier(4)
 
@@ -257,7 +263,16 @@ def test_cursor_pagination(client: TestClient, session: Session) -> None:
     base = load_fixture(FIXTURES / "postings/e01_poland_only.json")[0]
     with session.begin():
         for n in range(2, 6):
-            import_posting(session, base.model_copy(update={"external_job_id": f"PL-00{n}"}))
+            import_posting(
+                session,
+                base.model_copy(
+                    update={
+                        "external_job_id": f"PL-00{n}",
+                        "source_url": f"https://example.invalid/jobs/PL-00{n}",
+                        "apply_url": f"https://example.invalid/apply/PL-00{n}",
+                    }
+                ),
+            )
     headers = login(client, "lead@example.test")
     ids = candidate_ids(client, headers)
     seen: list[str] = []

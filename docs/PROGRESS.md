@@ -2,6 +2,292 @@
 
 Newest task first. Each section follows the handoff template in the project guide.
 
+## V1 / D06 — Alerts, backups and the pilot report
+
+**Status:** verified (2026-12-22) on synthetic data. **Pilot: pending**, because no live source
+has completed a successful run yet (this sandbox cannot reach provider hosts).
+
+### What the user can now do
+
+- See dashboard alerts for new eligible jobs (title, company, region, salary when known, age
+  with its basis, and links) on the new **Alerts** page, with an unread count in the header.
+- Mark an alert viewed (View opens the explorer filtered to it) or ignored. "Prepare
+  (available in V2)" is shown but disabled; nothing is ever submitted on anyone's behalf.
+- Turn dashboard alerts and Telegram on or off per user, with a Telegram chat id. Telegram uses
+  a local **test transport** that records messages and sends nothing, unless the operator sets
+  `TELEGRAM_TRANSPORT=live` and `TELEGRAM_BOT_TOKEN`.
+- Alerts are created after each collection run, after a review is resolved as eligible, after a
+  candidate profile edit, and every 2 minutes by the worker (`leo.alerts`), which also delivers
+  pending Telegram alerts with retries (5 attempts, exponential backoff).
+- Each alert is unique per recipient, candidate, job, event and channel (a database constraint),
+  so retries, repeated runs and restarts never send twice. Disabling a channel or losing access
+  to a candidate cancels anything still queued.
+- `make backup` writes a `pg_dump` archive and a manifest (schema revision, row counts) to
+  `backups/`; `make restore-check` restores the newest one into a throwaway database, compares
+  it with the manifest, and drops it.
+- Admins see a **Pilot** page (`GET /api/v1/pilot/report`, `make pilot`) with planned,
+  configured and measured coverage kept apart, run success and failure, duplicate rate, stale
+  links, reviewed decisions, time to discovery and resource use. It says **pending** until a
+  live source completes a successful run in the window.
+
+### Files changed and migrations added
+
+- Migration `0006`: `notification_settings`, `notifications` (unique `uq_notifications_dedup`),
+  `notification_deliveries` (delivery audit, test transport included).
+- `apps/api/leo/alerts.py`, `api_alerts.py`, `backup.py`, `pilot.py`; hooks in `runs.py` and
+  `api_reviews.py`; `worker.py` adds the `leo.alerts` Beat task; `demo.py` seeds demo alerts.
+- Web: `app/alerts/page.tsx`, `app/pilot/page.tsx`, header unread badge and links.
+- Tests: `tests/test_d06_integration.py` (17), `e2e/d06-alerts.spec.ts` (3).
+- Makefile: `alerts`, `backup`, `restore-check`, `pilot`. `.env.example`: `TELEGRAM_TRANSPORT`,
+  `TELEGRAM_BOT_TOKEN`, `PILOT_TARGET_EMPLOYERS`, `BACKUP_TOOL`. `.gitignore`: `backups/`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, format, mypy strict clean; **pytest 187 passed**; `tsc` clean |
+| `make e2e` (twice in a row) | exit 0 both times. **Playwright 11 passed** |
+| `alembic upgrade head`, `downgrade 0005`, `upgrade head`, `alembic check` | all succeeded, no drift |
+| `python -m leo.backup dump` then `restore-check` on the dev database | `"ok": true`, revision 0006, no mismatches |
+| `make alerts`, `make pilot` | ran; pilot reports `pending` with planned 100, measured 0 |
+
+### Fixture coverage versus live verification
+
+- Fixture and test transport only. **No Telegram message was sent** and no bot token was used.
+  The Telegram request shape is tested against `httpx.MockTransport`.
+- Done-when coverage: two generation passes and a worker retry produce one alert per intended
+  recipient (PL recruiter and lead, not the RO recruiter); a failed then successful delivery
+  sends exactly once; disabled dashboard or Telegram channels send nothing; a backup restores
+  into an isolated database that is then dropped; the pilot report keeps planned, configured
+  and measured coverage apart and is `pending` without a successful live run.
+- Backup used local `pg_dump` 16. The Docker fallback (`docker compose exec db pg_dump`) was
+  not run here because there is no Docker daemon.
+
+### Known limitations and unresolved decisions
+
+- Telegram buttons must be public https links, so the "View" button is left out while
+  `WEB_URL` is localhost; "Open posting" is always included.
+- Alerts cover only "new eligible job" events in the last 7 days. There is no digest or quiet
+  hours yet.
+- The pilot cannot be measured from this sandbox. Run it on a machine with internet access:
+  `make worker` for a few days, then `make pilot`.
+- Backups are local files; copying them off the machine is up to the operator.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, sign in as `pl.recruiter@example.test`, open Alerts. `make backup &&
+make restore-check`. `make pilot`. Roll back with `cd apps/api && uv run alembic downgrade 0005`.
+
+### Next task and its first concrete action
+
+V1 is complete on synthetic data. Run the pilot against live boards: import the employer
+workbook on a machine with internet access, start `make worker`, and after a few days run
+`make pilot` to replace "pending" with measured coverage. Then start V2.
+
+## V1 / D05 — Make daily discovery usable
+
+**Status:** verified (2026-12-22) on synthetic data.
+
+### What the user can now do
+
+- The Jobs page is now a Job Explorer: views for all, new (last 7 days), eligible, needs
+  review and excluded jobs, with a total count and "Load more" paging that never repeats or
+  skips a job.
+- Filters: search (title, employer, description), country, employer, technology, posted within
+  N days, salary stated or not, minimum salary, seniority, contract and source (employer board
+  or manual). The URL keeps the view and filters, so a filtered list can be bookmarked.
+- Publication and discovery dates are shown separately. A job with no publication date stays
+  visible through its discovery date. Missing salaries and dates show as unknown, never guessed.
+- "Export to Excel" downloads exactly the filtered list (employer, position, candidate,
+  eligibility, reason, evidence, direct URL, source, published, discovered) plus a Filters
+  sheet. Every cell is written as text, so formulas in job data never run.
+- The Employers page shows source health: failing, retrying, partial, never run or healthy,
+  with the last error, last success, next run and last run counts.
+- Keyboard: arrow keys switch views; j/k or the arrow keys move between jobs; a skip link jumps
+  to the results; loading, empty and failed states are announced.
+
+### Files changed and migrations added
+
+- Migration `0005`: `jobs.countries` and `jobs.seniority` (derived at import; older rows are
+  filled by `make demo` or daily maintenance).
+- `leo/explorer.py` (shared filtered query, count, cursor paging, XLSX export),
+  `GET /api/v1/jobs` (views, filters, `total`), `GET /api/v1/exports/jobs.xlsx`,
+  `GET /api/v1/sources/health`; `remote_countries` and `seniority_from_title` in
+  `leo/eligibility.py`.
+- Web: `app/page.tsx` rewritten as the Job Explorer; source health on `app/employers/page.tsx`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (32 files), tsc clean. **pytest 170 passed** |
+| `make e2e` | exit 0, run twice on the same database. **Playwright 8 passed** |
+| `alembic upgrade head`, `downgrade 0004`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+Tests: eligible list, API total and exported rows agree for both profiles (paging two at a
+time); export header, formula-like employer and title stored as text and no formula elements
+in the sheet XML; missing dates and salary not invented; a job without a publication date
+visible through its discovery date while a 100-day-old job is hidden; all views; fifteen
+filter cases; employer filter; empty results (list and export); export authorization (other
+candidate 404, no session 401); invalid parameters rejected; a failed source reported as
+failing with its jobs still listed. Browser: eligible view count, export link carrying the
+filters and its row count, file download name, search in the URL, keyboard navigation, empty
+state, source health table.
+
+### Known limitations and unresolved decisions
+
+- Country filtering uses countries named in the posting's remote scope or residency rule
+  (worldwide matches every country); postings that name no place do not match a country filter.
+- Seniority comes from the job title only.
+- Minimum salary compares numeric `min`/`max` fields without currency conversion; Ashby's text
+  summaries are shown but not compared.
+- Export is capped at 10,000 rows.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, open Jobs. Roll back with `cd apps/api && uv run alembic downgrade 0004`.
+
+### Next task and its first concrete action
+
+D06 — add `notifications` and per-channel recipient settings, then the dashboard alert list
+and a Telegram adapter that uses a test transport by default.
+
+## V1 / D04 — Apply the complete eligibility policy
+
+**Status:** verified (2026-12-22). All twelve section 5 cases pass for both synthetic profiles.
+
+### What the user can now do
+
+- Every job is judged by the full policy: hybrid, on-site, travel, relocation, in-person
+  interviews, residency, remote scope and exceptions, work authorization, B2B, time-zone
+  overlap across daylight saving changes, unclear and conflicting statements. See
+  `docs/eligibility.md`.
+- A Review page lists each candidate's unclear jobs with the reason. A reviewer ticks the
+  sentences that support the call and marks the job eligible or excluded; the decision is
+  recorded with the reviewer, quotes and note.
+- The same page edits a candidate's eligibility facts (country, time zone, B2B, verified work
+  rights). Saving recomputes that candidate's decisions at once and keeps the old ones.
+- Administrators see possible duplicate openings and mark them as the same opening (merged,
+  listings kept) or different.
+- The ready list (`decision=eligible`) never includes review or excluded jobs.
+
+### Files changed and migrations added
+
+- Migration `0004`: candidate `timezone`, `b2b_available`, `work_authorizations`; decision
+  `resolution`, `resolved_by`, `resolved_at`; `jobs.merged_into_id`; duplicate resolution
+  columns; new `review_resolutions` table.
+- `leo/eligibility.py` (rule version 2), `leo/geo.py` (countries, regions, default zones),
+  `leo/reviews.py`, `leo/api_reviews.py`; importer passes provider fields and candidate facts,
+  `reevaluate()` for version changes (run by `make demo` and daily maintenance).
+- Web: `app/review/page.tsx`; jobs page shows the effective decision and "(reviewed)".
+- `tests/fixtures/eligibility/section5_oracle.json`, `docs/eligibility.md`. Added `tzdata` so
+  time zones work on Windows too.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (31 files), tsc clean. **pytest 143 passed** |
+| `make e2e` | exit 0. **Playwright 5 passed** (adds resolving a review item in the browser) |
+| `alembic upgrade head`, `downgrade 0003`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+Parameterized oracle E01–E12 for PL and RO, evidence checked as exact substrings. Extra cases:
+unknown location, remote not confirmed, failed parsing, explicit visa requirement (home,
+foreign, verified), B2B yes and no, optional office invitation, mandatory on-site, negated
+hybrid with a relocation offer, a score of 96 with a hard exclusion, time-zone overlap that
+holds all year, only in March, or never, custom working hours, provider workplace type,
+location line plus description, lowercase "us", embedded instructions. Integration: stored
+decisions for all 24 oracle pairs, ready queue, review resolution (quote check, access check,
+single use, only review items), a changed posting returning to the queue, candidate edits
+recomputing with history, rule version recomputation and duplicate merging. Everything runs on
+synthetic text; no live postings were evaluated.
+
+### Known limitations and unresolved decisions
+
+- Rules are pattern-based English. Postings in other languages will mostly land in review.
+- The candidate's working hours default to 09:00–17:00 local time; there is no field for them yet.
+- Region membership (for example EMEA, CEE) is a fixed list in `leo/geo.py`.
+- Excluded decisions cannot be overridden by a reviewer; only review items can be resolved.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, then open Review. Roll back with
+`cd apps/api && uv run alembic downgrade 0003` (decisions made by rule version 2 stay, and are
+recomputed by version 1 code on the next import).
+
+### Next task and its first concrete action
+
+D05 — add the Job Explorer views (new, eligible, review, excluded) with filters and stable
+pagination, then the XLSX export that uses the same query.
+
+## V1 / D03 — Schedule, normalize and deduplicate
+
+**Status:** verified (2026-12-22) on synthetic fixtures and a local Celery worker with Redis.
+
+### What the user can now do
+
+- Collection runs on a schedule (`make worker`: Celery worker plus Beat). High-priority
+  employers are checked every 20 minutes, standard every 90, low every 12 hours.
+- An administrator starts a run from the Employers page ("Run now") or
+  `POST /api/v1/sources/{id}/runs` (202 with the run). `GET /api/v1/runs/{id}` shows status
+  and counts.
+- The same opening found on two boards, or found again later, stays one record with full
+  provenance. Lookalike openings with different identifiers are flagged, not merged.
+- Listings close only after two complete snapshots omit them, or when the employer marks them
+  closed, and come back with their history if they reappear.
+
+### Files changed and migrations added
+
+- Migration `0003`: `collection_runs`, `job_duplicate_candidates`;
+  `company_sources.next_run_at`, `consecutive_failures`; `job_sources.canonical_url`,
+  `missed_snapshots`, `closed_at`.
+- `leo/runs.py` (queueing, locking, retries, reconciliation, scheduling, maintenance),
+  `leo/worker.py` (Celery app, Beat schedule), importer matching and lifecycle in
+  `leo/importer.py`, run routes in `leo/api_employers.py`, DNS failures now temporary.
+- Web: "Run now" and next run time on the Employers page.
+- `compose.yaml` adds Redis; `make worker`; `docs/operations.md`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (28 files), tsc clean. **pytest 111 passed** |
+| `make e2e` | exit 0. **Playwright 4 passed** |
+| Celery worker against local Redis, run dispatched from Python | task received and finished; the run row moved from queued to a final status |
+| `alembic upgrade head`, `downgrade 0002`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+Tests cover: repeated and concurrent runs keeping one record (concurrent runs: one succeeds,
+one is skipped), updated descriptions re-evaluating candidates, identical titles with
+different requisitions kept separate and flagged, the same requisition on two boards merged
+with both listings kept, generic careers URLs never merging, stable URL keys without posting
+IDs, failed and partial snapshots closing nothing, two complete misses deactivating and
+reappearance restoring, an opening staying active while another listing remains, explicit
+closures, bounded retries respecting Retry-After, permanent errors failing at once, worker
+re-enqueueing, scheduling once per due source, stuck-run maintenance and the run API
+(202, reuse, admin only, 503 when the queue is down). Live provider runs: pending (see D02).
+
+### Known limitations and unresolved decisions
+
+- The two-snapshot inactivity rule is the guide's proposed default pending pilot data.
+- Duplicate candidates are recorded but there is no review screen yet (D04 adds the review queue).
+- Beat keeps its schedule file in `/tmp`; the schedule itself is fixed in code.
+
+### How to start, reproduce and roll back
+
+`make up && make demo`, then `make worker` in one terminal and `make dev` in another. Roll back
+with `cd apps/api && uv run alembic downgrade 0002`.
+
+### Next task and its first concrete action
+
+D04 — turn `leo/eligibility.py` into the full section 5 policy and run all twelve oracle cases
+as parameterized tests.
+
 ## V1 / D02 — Import employers and connect recruitment feeds
 
 **Status:** verified (2026-12-22) on synthetic fixtures. Live provider access: **pending**

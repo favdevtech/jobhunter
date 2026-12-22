@@ -8,10 +8,10 @@ endif
 API := apps/api
 WEB := apps/web
 
-.PHONY: help setup up migrate demo dev check collect e2e down
+.PHONY: help setup up migrate demo dev worker check collect alerts backup restore-check pilot e2e down
 
 help:
-	@grep -hE '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-13s %s\n", $$1, $$2}'
 
 setup: ## Check tools, create .env without overwriting secrets, install dependencies
 	@command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/"; exit 1; }
@@ -28,8 +28,8 @@ t=t.replace('DEMO_PASSWORD=replace-me','DEMO_PASSWORD='+secrets.token_urlsafe(12
 	cd $(WEB) && npm ci
 	@if [ -z "$$CHROME_PATH" ]; then cd $(WEB) && npx playwright install chromium; fi
 
-up: ## Start PostgreSQL and wait until it is healthy
-	docker compose up -d --wait db
+up: ## Start PostgreSQL and Redis and wait until they are healthy
+	docker compose up -d --wait db redis
 
 migrate: ## Upgrade the development schema
 	cd $(API) && uv run alembic upgrade head
@@ -43,12 +43,30 @@ dev: ## Run the API on :8000 and the web app on :3000
 	(cd $(WEB) && npm run dev) & \
 	wait
 
+worker: ## Run the collection worker and the Beat scheduler
+	@trap 'kill 0' EXIT; \
+	(cd $(API) && uv run celery -A leo.worker worker --loglevel=info --concurrency=2) & \
+	(cd $(API) && uv run celery -A leo.worker beat --loglevel=info --schedule=/tmp/leo-celerybeat) & \
+	wait
+
 check: ## Lint, type-check and run isolated automated tests
 	cd $(API) && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q
 	cd $(WEB) && npx tsc --noEmit
 
 collect: ## Collect one source now: make collect SOURCE=greenhouse/board (or ALL=1)
 	cd $(API) && uv run python -m leo.collect $(if $(ALL),--all,--source $(SOURCE))
+
+alerts: ## Create missing alerts and deliver pending ones once (test transport unless live)
+	cd $(API) && uv run python -c "from leo.worker import alerts_task; print(alerts_task())"
+
+backup: ## Dump the database to backups/ with a manifest of row counts
+	cd $(API) && uv run python -m leo.backup dump
+
+restore-check: ## Restore the newest backup into a throwaway database and compare
+	cd $(API) && uv run python -m leo.backup restore-check $(FILE)
+
+pilot: ## Print the pilot report (measured vs planned coverage) as Markdown
+	cd $(API) && uv run python -m leo.pilot --markdown $(if $(DAYS),--days $(DAYS))
 
 e2e: demo ## Browser smoke test against the seeded demo
 	cd $(WEB) && npx playwright test

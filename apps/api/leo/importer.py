@@ -15,12 +15,22 @@ from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from sqlalchemy import func, select, text, update
 from sqlalchemy.orm import Session
 
 from leo import eligibility
-from leo.models import Candidate, Company, CompanySource, Job, JobMatch, JobSource, utcnow
+from leo.models import (
+    Candidate,
+    Company,
+    CompanySource,
+    Job,
+    JobDuplicateCandidate,
+    JobMatch,
+    JobSource,
+    utcnow,
+)
+from leo.urls import canonical_url
 
 
 class NormalizedPosting(BaseModel):
@@ -31,7 +41,8 @@ class NormalizedPosting(BaseModel):
     company: str = Field(min_length=1, max_length=300)
     company_source_id: str = Field(min_length=1, max_length=200)
     provider: str = Field(default="fixture", min_length=1, max_length=40)
-    external_job_id: str = Field(min_length=1, max_length=200)
+    # When a provider gives no posting ID, a stable key is derived from the canonical URL.
+    external_job_id: str = Field(default="", max_length=200)
     title: str = Field(min_length=1, max_length=300)
     description: str = Field(default="", max_length=100_000)
     source_url: str = Field(max_length=2000)
@@ -54,6 +65,13 @@ class NormalizedPosting(BaseModel):
             raise ValueError("must be an absolute http or https URL")
         return value
 
+    @model_validator(mode="after")
+    def _derive_key(self) -> NormalizedPosting:
+        if not self.external_job_id:
+            digest = hashlib.sha256(canonical_url(self.source_url).encode()).hexdigest()
+            self.external_job_id = "url:" + digest[:32]
+        return self
+
     @field_validator("published_at", "discovered_at")
     @classmethod
     def _aware(cls, value: datetime | None) -> datetime | None:
@@ -70,6 +88,9 @@ class ImportResult:
     job_updated: bool
     decisions_written: int
     job_id: str
+    merged_by: str | None = None
+    reactivated: bool = False
+    flagged_similar: int = 0
 
 
 def normalize_company_name(name: str) -> str:
@@ -107,6 +128,96 @@ def _lock_source(session: Session, provider: str, board: str) -> None:
     )
 
 
+def _same_listing_key(posting: NormalizedPosting) -> str:
+    return posting.external_job_id or ""
+
+
+def _normalized_title(title: str) -> str:
+    return re.sub(r"[^a-z0-9]+", " ", title.casefold()).strip()
+
+
+def _find_existing_job(
+    session: Session, company: Company, posting: NormalizedPosting
+) -> tuple[Job | None, str | None]:
+    """Match a new listing to an existing opening of the same employer.
+
+    Order: verified requisition ID, then a specific application URL. A generic careers
+    page URL never matches.
+    """
+    if posting.requisition_id:
+        job = session.scalar(
+            select(Job).where(
+                Job.company_id == company.id, Job.requisition_id == posting.requisition_id
+            )
+        )
+        if job is not None:
+            return job, "requisition_id"
+    apply = canonical_url(posting.apply_url)
+    generic = {canonical_url(company.careers_url)} if company.careers_url else set()
+    if urlsplit(apply).path not in {"", "/"} and apply not in generic:
+        for job in session.scalars(select(Job).where(Job.company_id == company.id)):
+            if canonical_url(job.apply_url) == apply:
+                return job, "apply_url"
+    return None, None
+
+
+def _flag_similar(session: Session, job: Job) -> int:
+    """Record same-employer openings with the same title but different identifiers."""
+    title = _normalized_title(job.title)
+    flagged = 0
+    for other in session.scalars(
+        select(Job).where(Job.company_id == job.company_id, Job.id != job.id)
+    ):
+        if _normalized_title(other.title) != title:
+            continue
+        exists = session.scalar(
+            select(JobDuplicateCandidate).where(
+                JobDuplicateCandidate.job_id == job.id,
+                JobDuplicateCandidate.other_job_id == other.id,
+            )
+        )
+        if exists is None:
+            session.add(
+                JobDuplicateCandidate(
+                    job_id=job.id,
+                    other_job_id=other.id,
+                    reason="same title at the same employer with different identifiers",
+                )
+            )
+            flagged += 1
+    return flagged
+
+
+def derive_fields(job: Job) -> None:
+    """Fill the derived filter fields (countries, seniority) from the posting."""
+    job.countries = eligibility.remote_countries(posting_text(job))
+    job.seniority = eligibility.seniority_from_title(job.title)
+
+
+def refresh_job_status(session: Session, job: Job) -> None:
+    """A job stays active while any of its listings is active."""
+    statuses = session.scalars(select(JobSource.status).where(JobSource.job_id == job.id)).all()
+    job.status = "active" if any(s == "active" for s in statuses) else "closed"
+
+
+def _apply_content(job: Job, posting: NormalizedPosting, digest: str) -> bool:
+    if job.content_hash == digest:
+        return False
+    job.title = posting.title
+    job.description = posting.description
+    job.apply_url = posting.apply_url
+    job.location_text = posting.location_text
+    job.workplace_type = posting.workplace_type
+    job.employment_type = posting.employment_type
+    job.requisition_id = posting.requisition_id
+    job.required_skills = posting.required_skills
+    job.salary = posting.salary
+    job.published_at = posting.published_at
+    job.content_hash = digest
+    job.version += 1
+    return True
+
+
 def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult:
     """Upsert one posting and its decisions. The caller commits."""
     if session.get_bind().dialect.name == "postgresql":
@@ -136,73 +247,78 @@ def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult
         )
         session.add(source)
         session.flush()
-    source.last_attempt_at = now
-    source.last_success_at = now
 
     listing = session.scalar(
         select(JobSource).where(
             JobSource.company_source_id == source.id,
-            JobSource.external_job_id == posting.external_job_id,
+            JobSource.external_job_id == _same_listing_key(posting),
         )
     )
     digest = content_hash(posting)
     raw = posting.model_dump(mode="json")
-    job_created = job_updated = False
+    job_created = job_updated = reactivated = False
+    merged_by: str | None = None
+    flagged = 0
 
     if listing is None:
-        job = Job(
-            company_id=company.id,
-            title=posting.title,
-            description=posting.description,
-            apply_url=posting.apply_url,
-            location_text=posting.location_text,
-            workplace_type=posting.workplace_type,
-            employment_type=posting.employment_type,
-            requisition_id=posting.requisition_id,
-            required_skills=posting.required_skills,
-            salary=posting.salary,
-            published_at=posting.published_at,
-            discovered_at=posting.discovered_at,
-            status=posting.status,
-            content_hash=digest,
-            version=1,
-        )
-        session.add(job)
-        session.flush()
-        session.add(
-            JobSource(
-                job_id=job.id,
-                company_source_id=source.id,
-                external_job_id=posting.external_job_id,
-                source_url=posting.source_url,
-                raw=raw,
-                status=posting.status,
-                first_seen_at=now,
-                last_seen_at=now,
+        job, merged_by = _find_existing_job(session, company, posting)
+        if job is None:
+            job = Job(
+                company_id=company.id,
+                title=posting.title,
+                description=posting.description,
+                apply_url=posting.apply_url,
+                location_text=posting.location_text,
+                workplace_type=posting.workplace_type,
+                employment_type=posting.employment_type,
+                requisition_id=posting.requisition_id,
+                required_skills=posting.required_skills,
+                salary=posting.salary,
+                published_at=posting.published_at,
+                discovered_at=posting.discovered_at,
+                status="active",
+                content_hash=digest,
+                version=1,
             )
+            session.add(job)
+            session.flush()
+            job_created = True
+        listing = JobSource(
+            job_id=job.id,
+            company_source_id=source.id,
+            external_job_id=_same_listing_key(posting),
+            source_url=posting.source_url,
+            canonical_url=canonical_url(posting.source_url),
+            raw=raw,
+            status="active",
+            first_seen_at=now,
+            last_seen_at=now,
         )
-        job_created = True
+        session.add(listing)
+        session.flush()
+        if job_created:
+            flagged = _flag_similar(session, job)
     else:
         job = listing.job
+        reactivated = listing.status == "inactive"
         listing.last_seen_at = now
         listing.source_url = posting.source_url
-        listing.status = posting.status
+        listing.canonical_url = canonical_url(posting.source_url)
         listing.raw = raw
-        if job.content_hash != digest:
-            job.title = posting.title
-            job.description = posting.description
-            job.apply_url = posting.apply_url
-            job.location_text = posting.location_text
-            job.workplace_type = posting.workplace_type
-            job.employment_type = posting.employment_type
-            job.requisition_id = posting.requisition_id
-            job.required_skills = posting.required_skills
-            job.salary = posting.salary
-            job.published_at = posting.published_at
-            job.content_hash = digest
-            job.version += 1
-            job_updated = True
-        job.status = posting.status
+        listing.missed_snapshots = 0
+        listing.status = "active"
+        listing.closed_at = None
+        job_updated = _apply_content(job, posting, digest)
+
+    if posting.status == "closed":
+        # An explicit closure from the employer's own board closes the listing at once.
+        listing.status = "closed"
+        listing.closed_at = listing.closed_at or now
+        reactivated = False
+    if job_created or job_updated or job.countries is None:
+        derive_fields(job)
+    session.flush()
+    refresh_job_status(session, job)
     session.flush()
 
     written = refresh_decisions(session, job)
@@ -213,6 +329,9 @@ def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult
         job_updated=job_updated,
         decisions_written=written,
         job_id=str(job.id),
+        merged_by=merged_by,
+        reactivated=reactivated,
+        flagged_similar=flagged,
     )
 
 
@@ -222,53 +341,83 @@ def posting_text(job: Job) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def posting_facts(job: Job) -> eligibility.PostingFacts:
+    return eligibility.PostingFacts(text=posting_text(job), workplace_type=job.workplace_type)
+
+
+def candidate_facts(candidate: Candidate) -> eligibility.CandidateFacts:
+    return eligibility.CandidateFacts(
+        candidate_id=str(candidate.id),
+        country_code=candidate.country_code,
+        remote_only=candidate.remote_only,
+        work_authorizations=frozenset(candidate.work_authorizations or []),
+        b2b_available=candidate.b2b_available,
+        timezone=candidate.timezone,
+    )
+
+
+def _refresh_one(session: Session, job: Job, candidate: Candidate) -> int:
+    current = session.scalar(
+        select(JobMatch).where(
+            JobMatch.candidate_id == candidate.id,
+            JobMatch.job_id == job.id,
+            JobMatch.is_current.is_(True),
+        )
+    )
+    if (
+        current is not None
+        and current.rule_version == eligibility.RULE_VERSION
+        and current.candidate_version == candidate.version
+        and current.job_version == job.version
+    ):
+        return 0
+    result = eligibility.evaluate_posting(posting_facts(job), candidate_facts(candidate))
+    session.execute(
+        update(JobMatch)
+        .where(JobMatch.candidate_id == candidate.id, JobMatch.job_id == job.id)
+        .values(is_current=False)
+    )
+    session.add(
+        JobMatch(
+            candidate_id=candidate.id,
+            job_id=job.id,
+            decision=result.decision.value,
+            reason_codes=result.reason_codes,
+            rule_ids=result.rule_ids,
+            evidence=result.evidence,
+            explanation=result.explanation,
+            rule_version=result.rule_version,
+            candidate_version=candidate.version,
+            job_version=job.version,
+            is_current=True,
+            decided_at=utcnow(),
+        )
+    )
+    session.flush()
+    return 1
+
+
 def refresh_decisions(session: Session, job: Job) -> int:
     """Write a new current decision for each candidate whose inputs changed."""
+    if job.status == "merged":
+        return 0
+    return sum(
+        _refresh_one(session, job, candidate)
+        for candidate in session.scalars(select(Candidate).order_by(Candidate.slug)).all()
+    )
+
+
+def reevaluate(session: Session, candidate: Candidate | None = None) -> int:
+    """Bring every decision up to date with current rule, candidate and job versions."""
     written = 0
-    for candidate in session.scalars(select(Candidate).order_by(Candidate.slug)):
-        current = session.scalar(
-            select(JobMatch).where(
-                JobMatch.candidate_id == candidate.id,
-                JobMatch.job_id == job.id,
-                JobMatch.is_current.is_(True),
-            )
-        )
-        if (
-            current is not None
-            and current.rule_version == eligibility.RULE_VERSION
-            and current.candidate_version == candidate.version
-            and current.job_version == job.version
-        ):
-            continue
-        result = eligibility.evaluate(
-            posting_text(job),
-            eligibility.CandidateFacts(
-                candidate_id=str(candidate.id), country_code=candidate.country_code
-            ),
-        )
-        session.execute(
-            update(JobMatch)
-            .where(JobMatch.candidate_id == candidate.id, JobMatch.job_id == job.id)
-            .values(is_current=False)
-        )
-        session.add(
-            JobMatch(
-                candidate_id=candidate.id,
-                job_id=job.id,
-                decision=result.decision.value,
-                reason_codes=result.reason_codes,
-                rule_ids=result.rule_ids,
-                evidence=result.evidence,
-                explanation=result.explanation,
-                rule_version=result.rule_version,
-                candidate_version=candidate.version,
-                job_version=job.version,
-                is_current=True,
-                decided_at=utcnow(),
-            )
-        )
-        session.flush()
-        written += 1
+    jobs = session.scalars(select(Job).where(Job.status != "merged")).all()
+    for job in jobs:
+        if job.countries is None:
+            derive_fields(job)
+        if candidate is None:
+            written += refresh_decisions(session, job)
+        else:
+            written += _refresh_one(session, job, candidate)
     return written
 
 

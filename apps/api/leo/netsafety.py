@@ -21,11 +21,15 @@ class UnsafeURLError(ValueError):
     pass
 
 
+class ResolutionError(UnsafeURLError):
+    """DNS lookup failed. Temporary for collectors; still unsafe for validation."""
+
+
 def system_resolver(host: str) -> list[str]:
     try:
         infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
     except socket.gaierror as exc:
-        raise UnsafeURLError(f"cannot resolve host {host!r}") from exc
+        raise ResolutionError(f"cannot resolve host {host!r}") from exc
     return sorted({str(info[4][0]) for info in infos})
 
 

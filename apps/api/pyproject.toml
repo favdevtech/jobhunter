@@ -13,6 +13,7 @@ dependencies = [
     "openpyxl>=3.1",
     "httpx>=0.27",
     "python-multipart>=0.0.9",
+    "tzdata>=2024.1",
 ]
 
 [dependency-groups]
@@ -49,3 +50,7 @@ packages = ["leo"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[[tool.mypy.overrides]]
+module = ["celery", "celery.*"]
+ignore_missing_imports = true

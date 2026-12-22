@@ -12,7 +12,7 @@ from typing import Any
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
-from leo.importer import ImportResult, NormalizedPosting, import_posting
+from leo.importer import ImportResult, NormalizedPosting, import_posting, normalize_company_name
 from leo.models import utcnow
 from leo.netsafety import Resolver, check_public_destination, system_resolver
 from leo.urls import canonical_url
@@ -43,9 +43,11 @@ def create_manual_job(
     if body.apply_url:
         check_public_destination(body.apply_url, resolver)
     canonical = canonical_url(body.url)
+    company_key = hashlib.sha256(normalize_company_name(body.company).encode()).hexdigest()[:16]
     data: dict[str, Any] = {
         "company": body.company,
-        "company_source_id": "manual",
+        # One manual board per employer, so manual listings never cross employers.
+        "company_source_id": f"manual-{company_key}",
         "provider": "manual",
         "external_job_id": "url:" + hashlib.sha256(canonical.encode()).hexdigest()[:32],
         "title": body.title,

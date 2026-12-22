@@ -9,13 +9,16 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import selectinload
 
 from leo.deps import AdminDep, SessionDep, UserDep
 from leo.employers import MAX_BYTES, PreviewError, WorkbookError, apply_preview, create_preview
 from leo.manual import ManualJobIn, create_manual_job
-from leo.models import Company, CompanyImportPreview, CompanySource
+from leo.models import CollectionRun, Company, CompanyImportPreview, CompanySource, utcnow
 from leo.netsafety import UnsafeURLError
+from leo.runs import enqueue_run
+from leo.sources.registry import SUPPORTED_PROVIDERS
 
 router = APIRouter(prefix="/api/v1")
 
@@ -44,6 +47,8 @@ class SourceSummary(BaseModel):
     last_attempt_at: datetime | None
     last_success_at: datetime | None
     last_error: str | None
+    next_run_at: datetime | None
+    consecutive_failures: int
 
 
 class CompanyOut(BaseModel):
@@ -139,6 +144,8 @@ def list_companies(user: UserDep, session: SessionDep) -> list[CompanyOut]:
                     last_attempt_at=s.last_attempt_at,
                     last_success_at=s.last_success_at,
                     last_error=s.last_error,
+                    next_run_at=s.next_run_at,
+                    consecutive_failures=s.consecutive_failures,
                 )
                 for s in sorted(
                     by_company.get(c.id, []), key=lambda s: (s.provider, s.board_identifier)
@@ -164,3 +171,169 @@ def manual_job(body: ManualJobIn, user: AdminDep, session: SessionDep) -> Manual
         created=result.job_created,
         decisions_written=result.decisions_written,
     )
+
+
+# ---------------------------------------------------------------- collection runs
+
+
+class RunOut(BaseModel):
+    id: uuid.UUID
+    source_id: uuid.UUID
+    provider: str
+    board_identifier: str
+    trigger: str
+    status: str
+    attempts: int
+    complete: bool
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+    next_attempt_at: datetime | None
+    records_seen: int
+    created: int
+    updated: int
+    unchanged: int
+    rejected: int
+    deactivated: int
+    reactivated: int
+    error_summary: str | None
+    warnings: list[str]
+
+
+def _run_out(run: CollectionRun) -> RunOut:
+    return RunOut(
+        id=run.id,
+        source_id=run.company_source_id,
+        provider=run.source.provider,
+        board_identifier=run.source.board_identifier,
+        trigger=run.trigger,
+        status=run.status,
+        attempts=run.attempts,
+        complete=run.complete,
+        created_at=run.created_at,
+        started_at=run.started_at,
+        finished_at=run.finished_at,
+        next_attempt_at=run.next_attempt_at,
+        records_seen=run.records_seen,
+        created=run.created,
+        updated=run.updated,
+        unchanged=run.unchanged,
+        rejected=run.rejected,
+        deactivated=run.deactivated,
+        reactivated=run.reactivated,
+        error_summary=run.error_summary,
+        warnings=run.warnings,
+    )
+
+
+def dispatch(run_id: uuid.UUID) -> None:
+    """Indirection so tests can replace the queue."""
+    from leo.worker import dispatch_run
+
+    dispatch_run(run_id)
+
+
+@router.post("/sources/{source_id}/runs", status_code=202)
+def start_run(source_id: uuid.UUID, user: AdminDep, session: SessionDep) -> RunOut:
+    source = session.get(CompanySource, source_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Source not found")
+    if source.provider not in SUPPORTED_PROVIDERS:
+        raise HTTPException(status_code=422, detail="This source has no collector")
+    run, created = enqueue_run(session, source.id, "manual", user.id)
+    session.commit()
+    if created:
+        try:
+            dispatch(run.id)
+        except Exception as exc:  # noqa: BLE001 - broker errors vary by transport
+            run.status = "failed"
+            run.finished_at = utcnow()
+            run.error_summary = "queue unavailable: the run was not started"
+            session.commit()
+            raise HTTPException(status_code=503, detail="The work queue is unavailable") from exc
+    return _run_out(run)
+
+
+@router.get("/runs/{run_id}")
+def get_run(run_id: uuid.UUID, user: UserDep, session: SessionDep) -> RunOut:
+    run = session.get(CollectionRun, run_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="Run not found")
+    return _run_out(run)
+
+
+@router.get("/sources/{source_id}/runs")
+def list_runs(source_id: uuid.UUID, user: UserDep, session: SessionDep) -> list[RunOut]:
+    runs = session.scalars(
+        select(CollectionRun)
+        .where(CollectionRun.company_source_id == source_id)
+        .order_by(CollectionRun.created_at.desc())
+        .limit(20)
+    ).all()
+    return [_run_out(r) for r in runs]
+
+
+class SourceHealthOut(BaseModel):
+    source_id: uuid.UUID
+    company: str
+    provider: str
+    board_identifier: str
+    is_active: bool
+    health: str  # healthy | partial | failing | retrying | never_run | inactive
+    last_attempt_at: datetime | None
+    last_success_at: datetime | None
+    next_run_at: datetime | None
+    consecutive_failures: int
+    last_error: str | None
+    last_run: RunOut | None
+
+
+def _health(source: CompanySource, run: CollectionRun | None) -> str:
+    if not source.is_active:
+        return "inactive"
+    if run is None:
+        return "never_run"
+    if run.status in {"failed", "skipped"} and source.consecutive_failures > 0:
+        return "failing"
+    if run.status == "retrying":
+        return "retrying"
+    if run.status == "partial":
+        return "partial"
+    if run.status == "failed":
+        return "failing"
+    return "healthy"
+
+
+@router.get("/sources/health")
+def source_health(user: UserDep, session: SessionDep) -> list[SourceHealthOut]:
+    sources = session.scalars(
+        select(CompanySource)
+        .options(selectinload(CompanySource.company))
+        .where(CompanySource.provider.in_(SUPPORTED_PROVIDERS))
+    ).all()
+    latest: dict[uuid.UUID, CollectionRun] = {}
+    for run in session.scalars(
+        select(CollectionRun)
+        .ext(distinct_on(CollectionRun.company_source_id))
+        .order_by(CollectionRun.company_source_id, CollectionRun.created_at.desc())
+    ):
+        latest[run.company_source_id] = run
+    out = [
+        SourceHealthOut(
+            source_id=s.id,
+            company=s.company.name,
+            provider=s.provider,
+            board_identifier=s.board_identifier,
+            is_active=s.is_active,
+            health=_health(s, latest.get(s.id)),
+            last_attempt_at=s.last_attempt_at,
+            last_success_at=s.last_success_at,
+            next_run_at=s.next_run_at,
+            consecutive_failures=s.consecutive_failures,
+            last_error=s.last_error,
+            last_run=_run_out(latest[s.id]) if s.id in latest else None,
+        )
+        for s in sources
+    ]
+    order = {"failing": 0, "retrying": 1, "partial": 2, "never_run": 3, "healthy": 4, "inactive": 5}
+    return sorted(out, key=lambda h: (order.get(h.health, 9), h.company.lower()))
