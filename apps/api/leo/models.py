@@ -62,6 +62,14 @@ class Candidate(Base):
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     country_code: Mapped[str] = mapped_column(String(2), nullable=False)
     remote_only: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # IANA zone; None means the country's default zone.
+    timezone: Mapped[str | None] = mapped_column(String(64))
+    # None means unknown, which the rules never treat as yes or no.
+    b2b_available: Mapped[bool | None] = mapped_column(Boolean)
+    # Countries with verified work eligibility besides the home country.
+    work_authorizations: Mapped[list[str]] = mapped_column(
+        JsonType, default=list, server_default=text("'[]'"), nullable=False
+    )
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = _created()
 
@@ -153,6 +161,9 @@ class Job(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="active", nullable=False)
+    merged_into_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("jobs.id", ondelete="SET NULL")
+    )
     content_hash: Mapped[str] = mapped_column(String(64), nullable=False)
     version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     created_at: Mapped[datetime] = _created()
@@ -237,6 +248,16 @@ class JobMatch(Base):
     decided_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
     )
+    # A reviewer's disposition of a "review" decision. Applies to these inputs only.
+    resolution: Mapped[str | None] = mapped_column(String(20))
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @property
+    def effective_decision(self) -> str:
+        return self.resolution or self.decision
 
 
 class CompanyImportPreview(Base):
@@ -309,4 +330,33 @@ class JobDuplicateCandidate(Base):
     )
     reason: Mapped[str] = mapped_column(String(200), nullable=False)
     status: Mapped[str] = mapped_column(String(20), default="open", nullable=False)
+    created_at: Mapped[datetime] = _created()
+    resolved_by: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ReviewResolution(Base):
+    """Audit record of every human eligibility decision."""
+
+    __tablename__ = "review_resolutions"
+
+    id: Mapped[uuid.UUID] = _id()
+    job_match_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("job_matches.id", ondelete="CASCADE"), nullable=False
+    )
+    candidate_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("candidates.id", ondelete="CASCADE"), nullable=False
+    )
+    job_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("jobs.id", ondelete="CASCADE"), nullable=False
+    )
+    reviewer_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL")
+    )
+    machine_decision: Mapped[str] = mapped_column(String(20), nullable=False)
+    disposition: Mapped[str] = mapped_column(String(20), nullable=False)
+    evidence: Mapped[list[str]] = mapped_column(JsonType, nullable=False)
+    note: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()

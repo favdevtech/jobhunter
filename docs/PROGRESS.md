@@ -2,6 +2,76 @@
 
 Newest task first. Each section follows the handoff template in the project guide.
 
+## V1 / D04 — Apply the complete eligibility policy
+
+**Status:** verified (2026-12-22). All twelve section 5 cases pass for both synthetic profiles.
+
+### What the user can now do
+
+- Every job is judged by the full policy: hybrid, on-site, travel, relocation, in-person
+  interviews, residency, remote scope and exceptions, work authorization, B2B, time-zone
+  overlap across daylight saving changes, unclear and conflicting statements. See
+  `docs/eligibility.md`.
+- A Review page lists each candidate's unclear jobs with the reason. A reviewer ticks the
+  sentences that support the call and marks the job eligible or excluded; the decision is
+  recorded with the reviewer, quotes and note.
+- The same page edits a candidate's eligibility facts (country, time zone, B2B, verified work
+  rights). Saving recomputes that candidate's decisions at once and keeps the old ones.
+- Administrators see possible duplicate openings and mark them as the same opening (merged,
+  listings kept) or different.
+- The ready list (`decision=eligible`) never includes review or excluded jobs.
+
+### Files changed and migrations added
+
+- Migration `0004`: candidate `timezone`, `b2b_available`, `work_authorizations`; decision
+  `resolution`, `resolved_by`, `resolved_at`; `jobs.merged_into_id`; duplicate resolution
+  columns; new `review_resolutions` table.
+- `leo/eligibility.py` (rule version 2), `leo/geo.py` (countries, regions, default zones),
+  `leo/reviews.py`, `leo/api_reviews.py`; importer passes provider fields and candidate facts,
+  `reevaluate()` for version changes (run by `make demo` and daily maintenance).
+- Web: `app/review/page.tsx`; jobs page shows the effective decision and "(reviewed)".
+- `tests/fixtures/eligibility/section5_oracle.json`, `docs/eligibility.md`. Added `tzdata` so
+  time zones work on Windows too.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (31 files), tsc clean. **pytest 143 passed** |
+| `make e2e` | exit 0. **Playwright 5 passed** (adds resolving a review item in the browser) |
+| `alembic upgrade head`, `downgrade 0003`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+Parameterized oracle E01–E12 for PL and RO, evidence checked as exact substrings. Extra cases:
+unknown location, remote not confirmed, failed parsing, explicit visa requirement (home,
+foreign, verified), B2B yes and no, optional office invitation, mandatory on-site, negated
+hybrid with a relocation offer, a score of 96 with a hard exclusion, time-zone overlap that
+holds all year, only in March, or never, custom working hours, provider workplace type,
+location line plus description, lowercase "us", embedded instructions. Integration: stored
+decisions for all 24 oracle pairs, ready queue, review resolution (quote check, access check,
+single use, only review items), a changed posting returning to the queue, candidate edits
+recomputing with history, rule version recomputation and duplicate merging. Everything runs on
+synthetic text; no live postings were evaluated.
+
+### Known limitations and unresolved decisions
+
+- Rules are pattern-based English. Postings in other languages will mostly land in review.
+- The candidate's working hours default to 09:00–17:00 local time; there is no field for them yet.
+- Region membership (for example EMEA, CEE) is a fixed list in `leo/geo.py`.
+- Excluded decisions cannot be overridden by a reviewer; only review items can be resolved.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, then open Review. Roll back with
+`cd apps/api && uv run alembic downgrade 0003` (decisions made by rule version 2 stay, and are
+recomputed by version 1 code on the next import).
+
+### Next task and its first concrete action
+
+D05 — add the Job Explorer views (new, eligible, review, excluded) with filters and stable
+pagination, then the XLSX export that uses the same query.
+
 ## V1 / D03 — Schedule, normalize and deduplicate
 
 **Status:** verified (2026-12-22) on synthetic fixtures and a local Celery worker with Redis.

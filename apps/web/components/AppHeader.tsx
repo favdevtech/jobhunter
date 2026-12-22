@@ -6,6 +6,7 @@ import { api, type Me } from "@/lib/api";
 
 const LINKS = [
   { href: "/", label: "Jobs" },
+  { href: "/review", label: "Review" },
   { href: "/employers", label: "Employers" },
 ];
 

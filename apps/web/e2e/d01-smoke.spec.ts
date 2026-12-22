@@ -19,7 +19,7 @@ test("switching candidate changes the decision and shows evidence", async ({ pag
   const select = page.getByTestId("candidate-select");
 
   await select.selectOption({ label: "Synthetic Candidate PL (PL)" });
-  const card = page.getByTestId("job-card");
+  const card = page.getByTestId("job-card").filter({ hasText: "Example Labs" });
   await expect(card).toHaveCount(1);
   await expect(card.getByTestId("job-title")).toHaveText("Senior Backend Engineer");
   await expect(card.getByTestId("job-company")).toHaveText("Example Labs");
@@ -28,15 +28,15 @@ test("switching candidate changes the decision and shows evidence", async ({ pag
   await expect(card.getByTestId("evidence")).toContainText("Applicants must reside in Poland.");
 
   await select.selectOption({ label: "Synthetic Candidate RO (RO)" });
-  await expect(page.getByTestId("decision")).toHaveText("excluded");
-  await expect(page.getByTestId("reason")).toContainText("The candidate resides in Romania.");
-  await expect(page.getByTestId("reason")).toContainText("RESIDENCY_MISMATCH");
+  await expect(card.getByTestId("decision")).toHaveText("excluded");
+  await expect(card.getByTestId("reason")).toContainText("The candidate resides in Romania.");
+  await expect(card.getByTestId("reason")).toContainText("RESIDENCY_MISMATCH");
 });
 
 test("a user cannot open another profile's decision by URL", async ({ page }) => {
   await signIn(page, "lead@example.test");
   await page.getByTestId("candidate-select").selectOption({ label: "Synthetic Candidate RO (RO)" });
-  await expect(page.getByTestId("decision")).toHaveText("excluded");
+  await expect(page.getByTestId("job-card").filter({ hasText: "Example Labs" }).getByTestId("decision")).toHaveText("excluded");
   const roUrl = page.url();
   expect(roUrl).toContain("candidate=");
 

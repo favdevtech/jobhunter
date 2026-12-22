@@ -10,6 +10,9 @@ export type Decision = {
   explanation: string;
   rule_version: string;
   decided_at: string;
+  resolution: DecisionValue | null;
+  resolved_at: string | null;
+  effective_decision: DecisionValue;
 };
 export type Job = {
   id: string;
@@ -107,3 +110,40 @@ export type Preview = {
   rows: PreviewRow[];
   expires_at: string;
 };
+
+export type ReviewItem = {
+  match_id: string;
+  job_id: string;
+  title: string;
+  company: string;
+  apply_url: string;
+  reason_codes: string[];
+  evidence: string[];
+  explanation: string;
+  posting_text: string;
+  decided_at: string;
+};
+export type CandidateDetail = {
+  id: string;
+  slug: string;
+  display_name: string;
+  country_code: string;
+  timezone: string;
+  timezone_is_default: boolean;
+  remote_only: boolean;
+  b2b_available: boolean | null;
+  work_authorizations: string[];
+  version: number;
+};
+export type DuplicatePair = {
+  id: string;
+  reason: string;
+  job_title: string;
+  other_job_title: string;
+  company: string;
+};
+
+/** Split posting text into sentences the same way the rules do. */
+export function sentences(text: string): string[] {
+  return (text.match(/[^.!?\n]+[.!?]?/g) ?? []).map((s) => s.trim()).filter(Boolean);
+}

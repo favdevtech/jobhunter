@@ -10,10 +10,11 @@ from typing import Annotated, Any, Literal
 from fastapi import APIRouter, FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, or_, select, text
+from sqlalchemy import and_, func, or_, select, text
 from sqlalchemy.orm import Session
 
 from leo.api_employers import router as employers_router
+from leo.api_reviews import router as reviews_router
 from leo.config import get_settings
 from leo.deps import SessionDep, UserDep, accessible_candidates, authorized_candidate
 from leo.models import Job, JobMatch, JobSource, User
@@ -70,6 +71,9 @@ class DecisionOut(BaseModel):
     candidate_version: int
     job_version: int
     decided_at: datetime
+    resolution: str | None
+    resolved_at: datetime | None
+    effective_decision: str
 
 
 class SourceOut(BaseModel):
@@ -196,6 +200,9 @@ def _decision_out(match: JobMatch | None) -> DecisionOut | None:
         candidate_version=match.candidate_version,
         job_version=match.job_version,
         decided_at=match.decided_at,
+        resolution=match.resolution,
+        resolved_at=match.resolved_at,
+        effective_decision=match.effective_decision,
     )
 
 
@@ -249,8 +256,12 @@ def list_jobs(
         )
         .order_by(Job.discovered_at.desc(), Job.id.desc())
     )
+    query = query.where(Job.status != "merged")
     if decision:
-        query = query.where(JobMatch.decision == decision)
+        # The ready queue: eligible by rule or by a reviewer, and still open.
+        query = query.where(func.coalesce(JobMatch.resolution, JobMatch.decision) == decision)
+        if decision == "eligible":
+            query = query.where(Job.status == "active")
     if cursor:
         stamp, last_id = _decode_cursor(cursor)
         query = query.where(
@@ -300,3 +311,4 @@ def get_job(
 
 app.include_router(router)
 app.include_router(employers_router)
+app.include_router(reviews_router)

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from leo.collection import FetcherFactory, collect_source, default_fetcher
-from leo.importer import refresh_job_status
+from leo.importer import reevaluate, refresh_job_status
 from leo.models import (
     CollectionRun,
     Company,
@@ -237,4 +237,10 @@ def daily_maintenance(session: Session, now: datetime | None = None) -> dict[str
     for preview in previews:
         preview.status = "expired"
     session.flush()
-    return {"stuck_runs_failed": len(stuck), "previews_expired": len(previews)}
+    # Decisions made by an older rule version are recomputed.
+    recomputed = reevaluate(session)
+    return {
+        "stuck_runs_failed": len(stuck),
+        "previews_expired": len(previews),
+        "decisions_recomputed": recomputed,
+    }

@@ -31,9 +31,10 @@ function JobCard({ job }: { job: Job }) {
         {decision ? (
           <span
             data-testid="decision"
-            className={`rounded-full border px-3 py-1 text-sm font-semibold capitalize ${DECISION_STYLE[decision.decision]}`}
+            className={`rounded-full border px-3 py-1 text-sm font-semibold capitalize ${DECISION_STYLE[decision.effective_decision]}`}
           >
-            {decision.decision}
+            {decision.effective_decision}
+            {decision.resolution && <span className="ml-1 text-xs font-normal">(reviewed)</span>}
           </span>
         ) : (
           <span data-testid="decision" className="rounded-full border px-3 py-1 text-sm">not evaluated</span>

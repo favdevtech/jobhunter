@@ -15,7 +15,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from leo.db import get_sessionmaker
-from leo.importer import counts, import_posting, load_fixture
+from leo.importer import counts, import_posting, load_fixture, reevaluate
 from leo.models import Candidate, CandidateMembership, User
 from leo.security import hash_password, verify_password
 
@@ -76,6 +76,7 @@ def run(fixture: Path, profiles_path: Path, demo_password: str) -> dict[str, int
         seed_profiles(session, profiles, demo_password)
         for posting in load_fixture(fixture):
             import_posting(session, posting)
+        reevaluate(session)
         return counts(session)
 
 

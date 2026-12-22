@@ -333,53 +333,81 @@ def posting_text(job: Job) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def posting_facts(job: Job) -> eligibility.PostingFacts:
+    return eligibility.PostingFacts(text=posting_text(job), workplace_type=job.workplace_type)
+
+
+def candidate_facts(candidate: Candidate) -> eligibility.CandidateFacts:
+    return eligibility.CandidateFacts(
+        candidate_id=str(candidate.id),
+        country_code=candidate.country_code,
+        remote_only=candidate.remote_only,
+        work_authorizations=frozenset(candidate.work_authorizations or []),
+        b2b_available=candidate.b2b_available,
+        timezone=candidate.timezone,
+    )
+
+
+def _refresh_one(session: Session, job: Job, candidate: Candidate) -> int:
+    current = session.scalar(
+        select(JobMatch).where(
+            JobMatch.candidate_id == candidate.id,
+            JobMatch.job_id == job.id,
+            JobMatch.is_current.is_(True),
+        )
+    )
+    if (
+        current is not None
+        and current.rule_version == eligibility.RULE_VERSION
+        and current.candidate_version == candidate.version
+        and current.job_version == job.version
+    ):
+        return 0
+    result = eligibility.evaluate_posting(posting_facts(job), candidate_facts(candidate))
+    session.execute(
+        update(JobMatch)
+        .where(JobMatch.candidate_id == candidate.id, JobMatch.job_id == job.id)
+        .values(is_current=False)
+    )
+    session.add(
+        JobMatch(
+            candidate_id=candidate.id,
+            job_id=job.id,
+            decision=result.decision.value,
+            reason_codes=result.reason_codes,
+            rule_ids=result.rule_ids,
+            evidence=result.evidence,
+            explanation=result.explanation,
+            rule_version=result.rule_version,
+            candidate_version=candidate.version,
+            job_version=job.version,
+            is_current=True,
+            decided_at=utcnow(),
+        )
+    )
+    session.flush()
+    return 1
+
+
 def refresh_decisions(session: Session, job: Job) -> int:
     """Write a new current decision for each candidate whose inputs changed."""
+    if job.status == "merged":
+        return 0
+    return sum(
+        _refresh_one(session, job, candidate)
+        for candidate in session.scalars(select(Candidate).order_by(Candidate.slug)).all()
+    )
+
+
+def reevaluate(session: Session, candidate: Candidate | None = None) -> int:
+    """Bring every decision up to date with current rule, candidate and job versions."""
     written = 0
-    for candidate in session.scalars(select(Candidate).order_by(Candidate.slug)):
-        current = session.scalar(
-            select(JobMatch).where(
-                JobMatch.candidate_id == candidate.id,
-                JobMatch.job_id == job.id,
-                JobMatch.is_current.is_(True),
-            )
-        )
-        if (
-            current is not None
-            and current.rule_version == eligibility.RULE_VERSION
-            and current.candidate_version == candidate.version
-            and current.job_version == job.version
-        ):
-            continue
-        result = eligibility.evaluate(
-            posting_text(job),
-            eligibility.CandidateFacts(
-                candidate_id=str(candidate.id), country_code=candidate.country_code
-            ),
-        )
-        session.execute(
-            update(JobMatch)
-            .where(JobMatch.candidate_id == candidate.id, JobMatch.job_id == job.id)
-            .values(is_current=False)
-        )
-        session.add(
-            JobMatch(
-                candidate_id=candidate.id,
-                job_id=job.id,
-                decision=result.decision.value,
-                reason_codes=result.reason_codes,
-                rule_ids=result.rule_ids,
-                evidence=result.evidence,
-                explanation=result.explanation,
-                rule_version=result.rule_version,
-                candidate_version=candidate.version,
-                job_version=job.version,
-                is_current=True,
-                decided_at=utcnow(),
-            )
-        )
-        session.flush()
-        written += 1
+    jobs = session.scalars(select(Job).where(Job.status != "merged")).all()
+    for job in jobs:
+        if candidate is None:
+            written += refresh_decisions(session, job)
+        else:
+            written += _refresh_one(session, job, candidate)
     return written
 
 
