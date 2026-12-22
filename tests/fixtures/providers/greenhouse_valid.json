@@ -1,0 +1,20 @@
+{
+  "jobs": [
+    {
+      "id": 4001001,
+      "internal_job_id": 900101,
+      "title": "Senior Python Engineer",
+      "updated_at": "2026-12-18T10:00:00-05:00",
+      "first_published": "2026-12-15T09:30:00-05:00",
+      "requisition_id": "REQ-101",
+      "location": {"name": "Remote - Poland"},
+      "absolute_url": "https://boards.greenhouse.io/synthetic-gh/jobs/4001001",
+      "language": "en",
+      "metadata": null,
+      "content": "&lt;p&gt;Fully remote.&lt;/p&gt;&lt;p&gt;Applicants must reside in Poland.&lt;/p&gt;&lt;ul&gt;&lt;li&gt;Python&lt;/li&gt;&lt;li&gt;PostgreSQL&lt;/li&gt;&lt;/ul&gt;",
+      "departments": [{"id": 1, "name": "Engineering"}],
+      "offices": [{"id": 2, "name": "Remote"}]
+    }
+  ],
+  "meta": {"total": 1}
+}

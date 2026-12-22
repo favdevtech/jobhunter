@@ -7,16 +7,17 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, Cookie, Depends, FastAPI, Header, HTTPException, Query, Response
+from fastapi import APIRouter, FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.orm import Session
 
+from leo.api_employers import router as employers_router
 from leo.config import get_settings
-from leo.db import get_session
-from leo.models import Candidate, CandidateMembership, Job, JobMatch, JobSource, User
-from leo.security import issue_token, read_token, verify_password
+from leo.deps import SessionDep, UserDep, accessible_candidates, authorized_candidate
+from leo.models import Job, JobMatch, JobSource, User
+from leo.security import issue_token, verify_password
 
 SESSION_COOKIE = "leo_session"
 DecisionFilter = Literal["eligible", "excluded", "review"]
@@ -28,8 +29,6 @@ app = FastAPI(
     docs_url="/api/v1/docs",
 )
 router = APIRouter(prefix="/api/v1")
-
-SessionDep = Annotated[Session, Depends(get_session)]
 
 
 # ---------------------------------------------------------------- schemas
@@ -51,6 +50,7 @@ class MeOut(BaseModel):
     id: uuid.UUID
     email: str
     display_name: str
+    is_admin: bool
     candidates: list[CandidateOut]
 
 
@@ -105,63 +105,12 @@ class JobPage(BaseModel):
     next_cursor: str | None
 
 
-# ---------------------------------------------------------------- auth
-
-
-def current_user(
-    session: SessionDep,
-    authorization: Annotated[str | None, Header()] = None,
-    leo_session: Annotated[str | None, Cookie()] = None,
-) -> User:
-    token = None
-    if authorization and authorization.lower().startswith("bearer "):
-        token = authorization[7:].strip()
-    elif leo_session:
-        token = leo_session
-    user_id = read_token(token, get_settings().secret_key) if token else None
-    user = None
-    if user_id:
-        try:
-            user = session.get(User, uuid.UUID(user_id))
-        except ValueError:
-            user = None
-    if user is None or not user.is_active:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    return user
-
-
-UserDep = Annotated[User, Depends(current_user)]
-
-
-def accessible_candidates(session: Session, user: User) -> list[Candidate]:
-    return list(
-        session.scalars(
-            select(Candidate)
-            .join(CandidateMembership, CandidateMembership.candidate_id == Candidate.id)
-            .where(CandidateMembership.user_id == user.id)
-            .order_by(Candidate.slug)
-        )
-    )
-
-
-def authorized_candidate(session: Session, user: User, candidate_id: uuid.UUID) -> Candidate:
-    """Return the candidate only if the user is a member. Otherwise 404, never 403,
-    so that candidate ids cannot be probed."""
-    candidate = session.scalar(
-        select(Candidate)
-        .join(CandidateMembership, CandidateMembership.candidate_id == Candidate.id)
-        .where(CandidateMembership.user_id == user.id, Candidate.id == candidate_id)
-    )
-    if candidate is None:
-        raise HTTPException(status_code=404, detail="Candidate not found")
-    return candidate
-
-
 def _me(session: Session, user: User) -> MeOut:
     return MeOut(
         id=user.id,
         email=user.email,
         display_name=user.display_name,
+        is_admin=user.is_admin,
         candidates=[
             CandidateOut(
                 id=c.id, slug=c.slug, display_name=c.display_name, country_code=c.country_code
@@ -350,3 +299,4 @@ def get_job(
 
 
 app.include_router(router)
+app.include_router(employers_router)

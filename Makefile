@@ -8,10 +8,10 @@ endif
 API := apps/api
 WEB := apps/web
 
-.PHONY: help setup up migrate demo dev check e2e down
+.PHONY: help setup up migrate demo dev check collect e2e down
 
 help:
-	@grep -E '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
+	@grep -hE '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
 
 setup: ## Check tools, create .env without overwriting secrets, install dependencies
 	@command -v uv >/dev/null || { echo "uv is required: https://docs.astral.sh/uv/"; exit 1; }
@@ -46,6 +46,9 @@ dev: ## Run the API on :8000 and the web app on :3000
 check: ## Lint, type-check and run isolated automated tests
 	cd $(API) && uv run ruff check . && uv run ruff format --check . && uv run mypy && uv run pytest -q
 	cd $(WEB) && npx tsc --noEmit
+
+collect: ## Collect one source now: make collect SOURCE=greenhouse/board (or ALL=1)
+	cd $(API) && uv run python -m leo.collect $(if $(ALL),--all,--source $(SOURCE))
 
 e2e: demo ## Browser smoke test against the seeded demo
 	cd $(WEB) && npx playwright test

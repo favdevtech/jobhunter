@@ -7,6 +7,6 @@
   "users": [
     {"email": "pl.recruiter@example.test", "display_name": "PL Recruiter (synthetic)", "candidates": ["pl"]},
     {"email": "ro.recruiter@example.test", "display_name": "RO Recruiter (synthetic)", "candidates": ["ro"]},
-    {"email": "lead@example.test", "display_name": "Team Lead (synthetic)", "candidates": ["pl", "ro"]}
+    {"email": "lead@example.test", "display_name": "Team Lead (synthetic)", "candidates": ["pl", "ro"], "is_admin": true}
   ]
 }

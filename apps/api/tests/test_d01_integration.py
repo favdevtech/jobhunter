@@ -156,7 +156,13 @@ def test_health_endpoints(client: TestClient) -> None:
     assert client.get("/api/v1/health/live").json() == {"status": "ok"}
     ready = client.get("/api/v1/health/ready")
     assert ready.status_code == 200
-    assert ready.json()["schema_revision"] == "0001"
+    from alembic.config import Config
+    from alembic.script import ScriptDirectory
+
+    from tests.conftest import API_ROOT
+
+    head = ScriptDirectory.from_config(Config(str(API_ROOT / "alembic.ini"))).get_current_head()
+    assert ready.json()["schema_revision"] == head
 
 
 def test_login_rejects_bad_password(client: TestClient) -> None:
