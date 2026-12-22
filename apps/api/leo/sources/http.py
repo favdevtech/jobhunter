@@ -10,7 +10,13 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from leo.netsafety import Resolver, UnsafeURLError, check_public_destination, system_resolver
+from leo.netsafety import (
+    ResolutionError,
+    Resolver,
+    UnsafeURLError,
+    check_public_destination,
+    system_resolver,
+)
 from leo.sources.base import FetchError
 
 USER_AGENT = "LeoJobHunter/0.1 (job discovery; respects provider rate limits)"
@@ -62,6 +68,8 @@ class SafeFetcher:
             raise FetchError("blocked", f"host {host!r} is not a configured source host")
         try:
             check_public_destination(url, self.resolver)
+        except ResolutionError as exc:
+            raise FetchError("network", str(exc)) from exc
         except UnsafeURLError as exc:
             raise FetchError("blocked", str(exc)) from exc
 

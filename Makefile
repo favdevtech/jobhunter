@@ -8,7 +8,7 @@ endif
 API := apps/api
 WEB := apps/web
 
-.PHONY: help setup up migrate demo dev check collect e2e down
+.PHONY: help setup up migrate demo dev worker check collect e2e down
 
 help:
 	@grep -hE '^[a-z0-9]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-8s %s\n", $$1, $$2}'
@@ -28,8 +28,8 @@ t=t.replace('DEMO_PASSWORD=replace-me','DEMO_PASSWORD='+secrets.token_urlsafe(12
 	cd $(WEB) && npm ci
 	@if [ -z "$$CHROME_PATH" ]; then cd $(WEB) && npx playwright install chromium; fi
 
-up: ## Start PostgreSQL and wait until it is healthy
-	docker compose up -d --wait db
+up: ## Start PostgreSQL and Redis and wait until they are healthy
+	docker compose up -d --wait db redis
 
 migrate: ## Upgrade the development schema
 	cd $(API) && uv run alembic upgrade head
@@ -41,6 +41,12 @@ dev: ## Run the API on :8000 and the web app on :3000
 	@trap 'kill 0' EXIT; \
 	(cd $(API) && uv run uvicorn leo.api:app --reload --host 127.0.0.1 --port 8000) & \
 	(cd $(WEB) && npm run dev) & \
+	wait
+
+worker: ## Run the collection worker and the Beat scheduler
+	@trap 'kill 0' EXIT; \
+	(cd $(API) && uv run celery -A leo.worker worker --loglevel=info --concurrency=2) & \
+	(cd $(API) && uv run celery -A leo.worker beat --loglevel=info --schedule=/tmp/leo-celerybeat) & \
 	wait
 
 check: ## Lint, type-check and run isolated automated tests

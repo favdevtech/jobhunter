@@ -2,7 +2,7 @@
 
 import { FormEvent, useCallback, useEffect, useState } from "react";
 import { AppHeader } from "@/components/AppHeader";
-import { api, ApiError, type Company, type Preview, safeHref } from "@/lib/api";
+import { api, ApiError, type Company, type Preview, type Run, type SourceSummary, safeHref } from "@/lib/api";
 import { useMe } from "@/lib/useMe";
 
 const STATUS_STYLE: Record<string, string> = {
@@ -223,6 +223,46 @@ function ManualJobForm() {
   );
 }
 
+const COLLECTABLE = new Set(["greenhouse", "lever", "ashby"]);
+
+function RunButton({ source }: { source: SourceSummary }) {
+  const [run, setRun] = useState<Run | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function start() {
+    setBusy(true);
+    setError(null);
+    try {
+      setRun(await api<Run>(`/sources/${source.id}/runs`, { method: "POST" }));
+    } catch (err) {
+      setError(errorText(err, "Could not start a run."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function refresh() {
+    if (run) setRun(await api<Run>(`/runs/${run.id}`).catch(() => run));
+  }
+
+  if (!COLLECTABLE.has(source.provider)) return null;
+  return (
+    <span className="ml-2 inline-flex items-center gap-2 text-xs">
+      <button onClick={start} disabled={busy} className="rounded border border-slate-300 px-2 py-0.5 disabled:opacity-50">
+        Run now
+      </button>
+      {run && (
+        <button onClick={refresh} className="underline" title="Refresh run status">
+          {run.status}
+          {run.records_seen > 0 ? ` · ${run.records_seen} seen` : ""}
+        </button>
+      )}
+      {error && <span className="text-rose-700">{error}</span>}
+    </span>
+  );
+}
+
 export default function EmployersPage() {
   const { me, error } = useMe();
   const [companies, setCompanies] = useState<Company[] | null>(null);
@@ -286,7 +326,11 @@ export default function EmployersPage() {
                             <span className="font-mono text-xs">
                               {s.provider}/{s.board_identifier}
                             </span>{" "}
-                            <span className="text-xs text-slate-500">last success: {formatDate(s.last_success_at)}</span>
+                            <span className="text-xs text-slate-500">
+                              last success: {formatDate(s.last_success_at)}
+                              {s.next_run_at ? ` · next: ${formatDate(s.next_run_at)}` : ""}
+                            </span>
+                            {me.is_admin && <RunButton source={s} />}
                             {s.last_error && <div className="text-xs text-rose-700">{s.last_error}</div>}
                           </div>
                         ))}

@@ -69,6 +69,17 @@ export type SourceSummary = {
   last_attempt_at: string | null;
   last_success_at: string | null;
   last_error: string | null;
+  next_run_at: string | null;
+  consecutive_failures: number;
+};
+export type Run = {
+  id: string;
+  status: string;
+  attempts: number;
+  records_seen: number;
+  created: number;
+  updated: number;
+  error_summary: string | null;
 };
 export type Company = {
   id: string;

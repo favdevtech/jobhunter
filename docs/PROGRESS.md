@@ -2,6 +2,70 @@
 
 Newest task first. Each section follows the handoff template in the project guide.
 
+## V1 / D03 — Schedule, normalize and deduplicate
+
+**Status:** verified (2026-12-22) on synthetic fixtures and a local Celery worker with Redis.
+
+### What the user can now do
+
+- Collection runs on a schedule (`make worker`: Celery worker plus Beat). High-priority
+  employers are checked every 20 minutes, standard every 90, low every 12 hours.
+- An administrator starts a run from the Employers page ("Run now") or
+  `POST /api/v1/sources/{id}/runs` (202 with the run). `GET /api/v1/runs/{id}` shows status
+  and counts.
+- The same opening found on two boards, or found again later, stays one record with full
+  provenance. Lookalike openings with different identifiers are flagged, not merged.
+- Listings close only after two complete snapshots omit them, or when the employer marks them
+  closed, and come back with their history if they reappear.
+
+### Files changed and migrations added
+
+- Migration `0003`: `collection_runs`, `job_duplicate_candidates`;
+  `company_sources.next_run_at`, `consecutive_failures`; `job_sources.canonical_url`,
+  `missed_snapshots`, `closed_at`.
+- `leo/runs.py` (queueing, locking, retries, reconciliation, scheduling, maintenance),
+  `leo/worker.py` (Celery app, Beat schedule), importer matching and lifecycle in
+  `leo/importer.py`, run routes in `leo/api_employers.py`, DNS failures now temporary.
+- Web: "Run now" and next run time on the Employers page.
+- `compose.yaml` adds Redis; `make worker`; `docs/operations.md`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (28 files), tsc clean. **pytest 111 passed** |
+| `make e2e` | exit 0. **Playwright 4 passed** |
+| Celery worker against local Redis, run dispatched from Python | task received and finished; the run row moved from queued to a final status |
+| `alembic upgrade head`, `downgrade 0002`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+Tests cover: repeated and concurrent runs keeping one record (concurrent runs: one succeeds,
+one is skipped), updated descriptions re-evaluating candidates, identical titles with
+different requisitions kept separate and flagged, the same requisition on two boards merged
+with both listings kept, generic careers URLs never merging, stable URL keys without posting
+IDs, failed and partial snapshots closing nothing, two complete misses deactivating and
+reappearance restoring, an opening staying active while another listing remains, explicit
+closures, bounded retries respecting Retry-After, permanent errors failing at once, worker
+re-enqueueing, scheduling once per due source, stuck-run maintenance and the run API
+(202, reuse, admin only, 503 when the queue is down). Live provider runs: pending (see D02).
+
+### Known limitations and unresolved decisions
+
+- The two-snapshot inactivity rule is the guide's proposed default pending pilot data.
+- Duplicate candidates are recorded but there is no review screen yet (D04 adds the review queue).
+- Beat keeps its schedule file in `/tmp`; the schedule itself is fixed in code.
+
+### How to start, reproduce and roll back
+
+`make up && make demo`, then `make worker` in one terminal and `make dev` in another. Roll back
+with `cd apps/api && uv run alembic downgrade 0002`.
+
+### Next task and its first concrete action
+
+D04 — turn `leo/eligibility.py` into the full section 5 policy and run all twelve oracle cases
+as parameterized tests.
+
 ## V1 / D02 — Import employers and connect recruitment feeds
 
 **Status:** verified (2026-12-22) on synthetic fixtures. Live provider access: **pending**
