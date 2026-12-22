@@ -2,26 +2,28 @@
 
 from __future__ import annotations
 
-import base64
 import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, FastAPI, HTTPException, Query, Response
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Response
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
-from sqlalchemy import and_, func, or_, select, text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from leo import explorer
 from leo.api_employers import router as employers_router
 from leo.api_reviews import router as reviews_router
 from leo.config import get_settings
 from leo.deps import SessionDep, UserDep, accessible_candidates, authorized_candidate
-from leo.models import Job, JobMatch, JobSource, User
+from leo.explorer import JobFilters
+from leo.models import Job, JobMatch, JobSource, User, utcnow
 from leo.security import issue_token, verify_password
 
 SESSION_COOKIE = "leo_session"
 DecisionFilter = Literal["eligible", "excluded", "review"]
+View = Literal["all", "new", "eligible", "review", "excluded"]
 
 app = FastAPI(
     title="Leo Job Hunter API",
@@ -92,6 +94,11 @@ class JobOut(BaseModel):
     apply_url: str
     required_skills: list[str]
     salary: dict[str, Any] | None
+    location_text: str | None
+    workplace_type: str | None
+    employment_type: str | None
+    seniority: str | None
+    countries: list[str] | None
     published_at: datetime | None
     discovered_at: datetime
     status: str
@@ -107,6 +114,7 @@ class JobDetailOut(JobOut):
 class JobPage(BaseModel):
     items: list[JobOut]
     next_cursor: str | None
+    total: int
 
 
 def _me(session: Session, user: User) -> MeOut:
@@ -213,7 +221,12 @@ def _job_out(job: Job, match: JobMatch | None) -> JobOut:
         company=job.company.name,
         apply_url=job.apply_url,
         required_skills=job.required_skills,
-        salary=job.salary,
+        salary=job.salary if isinstance(job.salary, dict) else None,
+        location_text=job.location_text,
+        workplace_type=job.workplace_type,
+        employment_type=job.employment_type,
+        seniority=job.seniority,
+        countries=job.countries,
         published_at=job.published_at,
         discovered_at=job.discovered_at,
         status=job.status,
@@ -222,16 +235,38 @@ def _job_out(job: Job, match: JobMatch | None) -> JobOut:
     )
 
 
-def _encode_cursor(job: Job) -> str:
-    return base64.urlsafe_b64encode(f"{job.discovered_at.isoformat()}|{job.id}".encode()).decode()
+def filters_dep(
+    view: View = "all",
+    decision: DecisionFilter | None = None,
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    country: Annotated[str | None, Query(min_length=2, max_length=2)] = None,
+    company_id: uuid.UUID | None = None,
+    technology: Annotated[str | None, Query(max_length=100)] = None,
+    max_age_days: Annotated[int | None, Query(ge=0, le=3650)] = None,
+    salary_known: bool | None = None,
+    min_salary: Annotated[int | None, Query(ge=0)] = None,
+    seniority: Annotated[str | None, Query(max_length=20)] = None,
+    contract: Annotated[str | None, Query(max_length=40)] = None,
+    direct: bool | None = None,
+    include_closed: bool = False,
+) -> JobFilters:
+    return JobFilters(
+        view=decision or view,
+        q=q or None,
+        country=country,
+        company_id=company_id,
+        technology=technology or None,
+        max_age_days=max_age_days,
+        salary_known=salary_known,
+        min_salary=min_salary,
+        seniority=seniority or None,
+        contract=contract or None,
+        direct=direct,
+        include_closed=include_closed,
+    )
 
 
-def _decode_cursor(cursor: str) -> tuple[datetime, uuid.UUID]:
-    try:
-        stamp, job_id = base64.urlsafe_b64decode(cursor.encode()).decode().split("|")
-        return datetime.fromisoformat(stamp), uuid.UUID(job_id)
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise HTTPException(status_code=422, detail="Invalid cursor") from exc
+FiltersDep = Annotated[JobFilters, Depends(filters_dep)]
 
 
 @router.get("/jobs")
@@ -239,38 +274,38 @@ def list_jobs(
     user: UserDep,
     session: SessionDep,
     candidate_id: uuid.UUID,
-    decision: DecisionFilter | None = None,
+    filters: FiltersDep,
     cursor: str | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> JobPage:
     candidate = authorized_candidate(session, user, candidate_id)
-    query = (
-        select(Job, JobMatch)
-        .join(
-            JobMatch,
-            and_(
-                JobMatch.job_id == Job.id,
-                JobMatch.candidate_id == candidate.id,
-                JobMatch.is_current.is_(True),
-            ),
-        )
-        .order_by(Job.discovered_at.desc(), Job.id.desc())
+    try:
+        rows, next_cursor = explorer.page(session, candidate, filters, cursor, limit)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(status_code=422, detail="Invalid cursor") from exc
+    return JobPage(
+        items=[_job_out(job, match) for job, match in rows],
+        next_cursor=next_cursor,
+        total=explorer.count(session, candidate, filters),
     )
-    query = query.where(Job.status != "merged")
-    if decision:
-        # The ready queue: eligible by rule or by a reviewer, and still open.
-        query = query.where(func.coalesce(JobMatch.resolution, JobMatch.decision) == decision)
-        if decision == "eligible":
-            query = query.where(Job.status == "active")
-    if cursor:
-        stamp, last_id = _decode_cursor(cursor)
-        query = query.where(
-            or_(Job.discovered_at < stamp, and_(Job.discovered_at == stamp, Job.id < last_id))
-        )
-    rows = session.execute(query.limit(limit + 1)).all()
-    items = [_job_out(job, match) for job, match in rows[:limit]]
-    next_cursor = _encode_cursor(rows[limit - 1][0]) if len(rows) > limit else None
-    return JobPage(items=items, next_cursor=next_cursor)
+
+
+@router.get("/exports/jobs.xlsx")
+def export_jobs(
+    user: UserDep, session: SessionDep, candidate_id: uuid.UUID, filters: FiltersDep
+) -> Response:
+    candidate = authorized_candidate(session, user, candidate_id)
+    content, rows = explorer.build_workbook(session, candidate, filters)
+    stamp = utcnow().strftime("%Y%m%d-%H%M")
+    return Response(
+        content=content,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="jobs-{candidate.slug}-{stamp}.xlsx"',
+            "X-Row-Count": str(rows),
+            "Cache-Control": "no-store",
+        },
+    )
 
 
 @router.get("/jobs/{job_id}")

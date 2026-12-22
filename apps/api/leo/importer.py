@@ -188,6 +188,12 @@ def _flag_similar(session: Session, job: Job) -> int:
     return flagged
 
 
+def derive_fields(job: Job) -> None:
+    """Fill the derived filter fields (countries, seniority) from the posting."""
+    job.countries = eligibility.remote_countries(posting_text(job))
+    job.seniority = eligibility.seniority_from_title(job.title)
+
+
 def refresh_job_status(session: Session, job: Job) -> None:
     """A job stays active while any of its listings is active."""
     statuses = session.scalars(select(JobSource.status).where(JobSource.job_id == job.id)).all()
@@ -309,6 +315,8 @@ def import_posting(session: Session, posting: NormalizedPosting) -> ImportResult
         listing.status = "closed"
         listing.closed_at = listing.closed_at or now
         reactivated = False
+    if job_created or job_updated or job.countries is None:
+        derive_fields(job)
     session.flush()
     refresh_job_status(session, job)
     session.flush()
@@ -404,6 +412,8 @@ def reevaluate(session: Session, candidate: Candidate | None = None) -> int:
     written = 0
     jobs = session.scalars(select(Job).where(Job.status != "merged")).all()
     for job in jobs:
+        if job.countries is None:
+            derive_fields(job)
         if candidate is None:
             written += refresh_decisions(session, job)
         else:

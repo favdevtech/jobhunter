@@ -20,12 +20,18 @@ export type Job = {
   company: string;
   apply_url: string;
   required_skills: string[];
+  salary: Record<string, unknown> | null;
+  location_text: string | null;
+  workplace_type: string | null;
+  employment_type: string | null;
+  seniority: string | null;
+  countries: string[] | null;
   published_at: string | null;
   discovered_at: string;
   status: string;
   decision: Decision | null;
 };
-export type JobPage = { items: Job[]; next_cursor: string | null };
+export type JobPage = { items: Job[]; next_cursor: string | null; total: number };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -147,3 +153,17 @@ export type DuplicatePair = {
 export function sentences(text: string): string[] {
   return (text.match(/[^.!?\n]+[.!?]?/g) ?? []).map((s) => s.trim()).filter(Boolean);
 }
+
+export type SourceHealth = {
+  source_id: string;
+  company: string;
+  provider: string;
+  board_identifier: string;
+  health: "healthy" | "partial" | "failing" | "retrying" | "never_run" | "inactive";
+  last_attempt_at: string | null;
+  last_success_at: string | null;
+  next_run_at: string | null;
+  consecutive_failures: number;
+  last_error: string | null;
+  last_run: { status: string; records_seen: number; created: number; finished_at: string | null } | null;
+};

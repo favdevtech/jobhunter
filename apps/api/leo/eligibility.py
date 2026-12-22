@@ -715,3 +715,49 @@ def evaluate(
 ) -> EligibilityResult:
     """Evaluate plain posting text (no provider fields)."""
     return evaluate_posting(PostingFacts(text=posting_text), candidate, match_score=match_score)
+
+
+_SENIORITY = [
+    ("intern", re.compile(r"\b(intern|internship|trainee)\b", re.I)),
+    ("junior", re.compile(r"\b(junior|jr\.?|entry[- ]level|graduate)\b", re.I)),
+    ("principal", re.compile(r"\b(principal|distinguished)\b", re.I)),
+    ("staff", re.compile(r"\bstaff\b", re.I)),
+    ("lead", re.compile(r"\b(lead|head of|tech lead|team lead|engineering manager)\b", re.I)),
+    ("senior", re.compile(r"\b(senior|sr\.?)\b", re.I)),
+    ("mid", re.compile(r"\b(mid|intermediate|regular)\b", re.I)),
+]
+WORLDWIDE = "WW"
+
+
+def seniority_from_title(title: str) -> str | None:
+    """A coarse seniority label from the job title, or None when the title gives none."""
+    for label, pattern in _SENIORITY:
+        if pattern.search(title):
+            return label
+    return None
+
+
+def remote_countries(text: str) -> list[str]:
+    """Countries where the posting says the remote work can be done, for filtering only.
+
+    "WW" marks worldwide. Residency requirements and exceptions are applied. An empty list
+    means the posting names no location.
+    """
+    from leo.geo import ALL_COUNTRIES
+
+    found: set[str] = set()
+    excluded: set[str] = set()
+    residency: set[str] = set()
+    for s in _sentences(text):
+        for m in _EXCEPTION.finditer(s):
+            excluded |= _codes(m)
+        core = _strip_exceptions(s)
+        for pattern in _RESIDENCY:
+            for m in pattern.finditer(core):
+                residency |= _codes(m)
+        if _REMOTE.search(core):
+            found |= _places_in(core)
+    places = residency or found
+    if places >= ALL_COUNTRIES and not excluded:
+        return [WORLDWIDE]
+    return sorted(places - excluded)

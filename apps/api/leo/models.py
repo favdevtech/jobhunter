@@ -156,6 +156,9 @@ class Job(Base):
     workplace_type: Mapped[str | None] = mapped_column(String(20))
     employment_type: Mapped[str | None] = mapped_column(String(40))
     requisition_id: Mapped[str | None] = mapped_column(String(200))
+    # Derived at import for filtering. None means not derived yet; [] means none found.
+    countries: Mapped[list[str] | None] = mapped_column(JsonType)
+    seniority: Mapped[str | None] = mapped_column(String(20))
     required_skills: Mapped[list[str]] = mapped_column(JsonType, default=list, nullable=False)
     salary: Mapped[dict[str, Any] | None] = mapped_column(JsonType)
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

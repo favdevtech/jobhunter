@@ -9,6 +9,7 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel
 from sqlalchemy import select
+from sqlalchemy.dialects.postgresql import distinct_on
 from sqlalchemy.orm import selectinload
 
 from leo.deps import AdminDep, SessionDep, UserDep
@@ -270,3 +271,69 @@ def list_runs(source_id: uuid.UUID, user: UserDep, session: SessionDep) -> list[
         .limit(20)
     ).all()
     return [_run_out(r) for r in runs]
+
+
+class SourceHealthOut(BaseModel):
+    source_id: uuid.UUID
+    company: str
+    provider: str
+    board_identifier: str
+    is_active: bool
+    health: str  # healthy | partial | failing | retrying | never_run | inactive
+    last_attempt_at: datetime | None
+    last_success_at: datetime | None
+    next_run_at: datetime | None
+    consecutive_failures: int
+    last_error: str | None
+    last_run: RunOut | None
+
+
+def _health(source: CompanySource, run: CollectionRun | None) -> str:
+    if not source.is_active:
+        return "inactive"
+    if run is None:
+        return "never_run"
+    if run.status in {"failed", "skipped"} and source.consecutive_failures > 0:
+        return "failing"
+    if run.status == "retrying":
+        return "retrying"
+    if run.status == "partial":
+        return "partial"
+    if run.status == "failed":
+        return "failing"
+    return "healthy"
+
+
+@router.get("/sources/health")
+def source_health(user: UserDep, session: SessionDep) -> list[SourceHealthOut]:
+    sources = session.scalars(
+        select(CompanySource)
+        .options(selectinload(CompanySource.company))
+        .where(CompanySource.provider.in_(SUPPORTED_PROVIDERS))
+    ).all()
+    latest: dict[uuid.UUID, CollectionRun] = {}
+    for run in session.scalars(
+        select(CollectionRun)
+        .ext(distinct_on(CollectionRun.company_source_id))
+        .order_by(CollectionRun.company_source_id, CollectionRun.created_at.desc())
+    ):
+        latest[run.company_source_id] = run
+    out = [
+        SourceHealthOut(
+            source_id=s.id,
+            company=s.company.name,
+            provider=s.provider,
+            board_identifier=s.board_identifier,
+            is_active=s.is_active,
+            health=_health(s, latest.get(s.id)),
+            last_attempt_at=s.last_attempt_at,
+            last_success_at=s.last_success_at,
+            next_run_at=s.next_run_at,
+            consecutive_failures=s.consecutive_failures,
+            last_error=s.last_error,
+            last_run=_run_out(latest[s.id]) if s.id in latest else None,
+        )
+        for s in sources
+    ]
+    order = {"failing": 0, "retrying": 1, "partial": 2, "never_run": 3, "healthy": 4, "inactive": 5}
+    return sorted(out, key=lambda h: (order.get(h.health, 9), h.company.lower()))

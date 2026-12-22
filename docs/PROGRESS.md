@@ -2,6 +2,76 @@
 
 Newest task first. Each section follows the handoff template in the project guide.
 
+## V1 / D05 — Make daily discovery usable
+
+**Status:** verified (2026-12-22) on synthetic data.
+
+### What the user can now do
+
+- The Jobs page is now a Job Explorer: views for all, new (last 7 days), eligible, needs
+  review and excluded jobs, with a total count and "Load more" paging that never repeats or
+  skips a job.
+- Filters: search (title, employer, description), country, employer, technology, posted within
+  N days, salary stated or not, minimum salary, seniority, contract and source (employer board
+  or manual). The URL keeps the view and filters, so a filtered list can be bookmarked.
+- Publication and discovery dates are shown separately. A job with no publication date stays
+  visible through its discovery date. Missing salaries and dates show as unknown, never guessed.
+- "Export to Excel" downloads exactly the filtered list (employer, position, candidate,
+  eligibility, reason, evidence, direct URL, source, published, discovered) plus a Filters
+  sheet. Every cell is written as text, so formulas in job data never run.
+- The Employers page shows source health: failing, retrying, partial, never run or healthy,
+  with the last error, last success, next run and last run counts.
+- Keyboard: arrow keys switch views; j/k or the arrow keys move between jobs; a skip link jumps
+  to the results; loading, empty and failed states are announced.
+
+### Files changed and migrations added
+
+- Migration `0005`: `jobs.countries` and `jobs.seniority` (derived at import; older rows are
+  filled by `make demo` or daily maintenance).
+- `leo/explorer.py` (shared filtered query, count, cursor paging, XLSX export),
+  `GET /api/v1/jobs` (views, filters, `total`), `GET /api/v1/exports/jobs.xlsx`,
+  `GET /api/v1/sources/health`; `remote_countries` and `seniority_from_title` in
+  `leo/eligibility.py`.
+- Web: `app/page.tsx` rewritten as the Job Explorer; source health on `app/employers/page.tsx`.
+
+### Commands run, exit results and test counts
+
+| Command | Result |
+|---|---|
+| `make check` | exit 0. ruff, mypy strict (32 files), tsc clean. **pytest 170 passed** |
+| `make e2e` | exit 0, run twice on the same database. **Playwright 8 passed** |
+| `alembic upgrade head`, `downgrade 0004`, `upgrade head` | all succeeded |
+
+### Fixture coverage versus live verification
+
+Tests: eligible list, API total and exported rows agree for both profiles (paging two at a
+time); export header, formula-like employer and title stored as text and no formula elements
+in the sheet XML; missing dates and salary not invented; a job without a publication date
+visible through its discovery date while a 100-day-old job is hidden; all views; fifteen
+filter cases; employer filter; empty results (list and export); export authorization (other
+candidate 404, no session 401); invalid parameters rejected; a failed source reported as
+failing with its jobs still listed. Browser: eligible view count, export link carrying the
+filters and its row count, file download name, search in the URL, keyboard navigation, empty
+state, source health table.
+
+### Known limitations and unresolved decisions
+
+- Country filtering uses countries named in the posting's remote scope or residency rule
+  (worldwide matches every country); postings that name no place do not match a country filter.
+- Seniority comes from the job title only.
+- Minimum salary compares numeric `min`/`max` fields without currency conversion; Ashby's text
+  summaries are shown but not compared.
+- Export is capped at 10,000 rows.
+
+### How to start, reproduce and roll back
+
+`make demo && make dev`, open Jobs. Roll back with `cd apps/api && uv run alembic downgrade 0004`.
+
+### Next task and its first concrete action
+
+D06 — add `notifications` and per-channel recipient settings, then the dashboard alert list
+and a Telegram adapter that uses a test transport by default.
+
 ## V1 / D04 — Apply the complete eligibility policy
 
 **Status:** verified (2026-12-22). All twelve section 5 cases pass for both synthetic profiles.
